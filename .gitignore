@@ -3,3 +3,4 @@ dist
 *.local
 # personal planning notes stay off the public repo
 PLAN.md
+tsconfig.tsbuildinfo
