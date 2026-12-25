@@ -1,190 +1,144 @@
 import type { AppData, SwimEvent } from '../lib/types'
-import { clamp, daysBetween, fmtDate, fmtSwim, fmtTime, round, today } from '../lib/calc'
-import { Card, Empty, Pill, Stat } from '../components/ui'
+import { clamp, dayName, daysBetween, eventState, fmtDate, fmtSwim, fmtTime, raceTime, round, today } from '../lib/calc'
+import { swimInsight } from '../lib/insights'
+import { BigNumber, Columns, Divider, Hero, Note, Quiet, Rope, Row, Section } from '../components/ui'
+import type { SheetId } from '../App'
 
-const SWIM = '#22d3ee'
-const BLOCK_COLOR: Record<string, string> = { Rebuild: '#0e7490', Build: '#22d3ee', Sharpen: '#a5f3fc' }
+const long = (date: string) => fmtDate(date, { weekday: 'long', day: 'numeric', month: 'long' })
 
-export default function Swim({ d }: { d: AppData }) {
+export default function Swim({ d, openSheet }: { d: AppData; openSheet: (s: SheetId) => void }) {
   const now = today()
-  const { program, events, tests, css, swims } = d.swim
+  const { program, events, css, swims, tests } = d.swim
   const weeks = program.weeks
   const cur = weeks.find((w) => now >= w.start && now <= w.end)
-  const daysLeft = daysBetween(now, program.timeTrial)
-  const totalDays = daysBetween(program.start, program.timeTrial)
-  const elapsed = clamp(daysBetween(program.start, now) / totalDays)
-  const latestCss = css[css.length - 1]
-
-  const kmByWeek = weeks.map((w) => round(swims.filter((s) => s.date >= w.start && s.date <= w.end).reduce((n, s) => n + s.km, 0), 1))
-  const maxKm = Math.max(...weeks.map((w) => w.km), ...kmByWeek)
-  const totalKm = round(swims.filter((s) => s.date >= program.start).reduce((n, s) => n + s.km, 0), 1)
-
-  return (
-    <div className="space-y-3 px-4">
-      {/* countdown + program timeline */}
-      <Card className="glow-swim relative overflow-hidden">
-        <Waves />
-        <div className="relative">
-          <div className="flex items-start justify-between">
-            <div>
-              <div className="label">Time trial · {fmtDate(program.timeTrial, { weekday: 'short', day: 'numeric', month: 'short' })}</div>
-              <div className="num mt-1 text-[68px] leading-none font-extrabold" style={{ color: SWIM }}>
-                {daysLeft > 0 ? daysLeft : daysLeft === 0 ? 'Today' : 'Done'}
-              </div>
-              {daysLeft > 0 && <div className="label -mt-0.5">days to go</div>}
-            </div>
-            {cur && (
-              <div className="text-right">
-                <Pill color={SWIM}>Week {cur.wk} / {weeks.length}</Pill>
-                <div className="mt-2 text-sm font-semibold">{cur.block}</div>
-                <div className="max-w-[150px] text-xs text-mute">{cur.focus}</div>
-              </div>
-            )}
-          </div>
-
-          <div className="relative mt-5">
-            <div className="flex h-3 gap-[2px] overflow-hidden rounded-full">
-              {weeks.map((w) => (
-                <div key={w.wk} className="h-full flex-1" style={{ background: BLOCK_COLOR[w.block] ?? SWIM, opacity: now > w.end ? 1 : 0.28 }} />
-              ))}
-            </div>
-            <div className="absolute -top-1 h-5 w-1 rounded-full bg-white shadow-[0_0_10px_#fff]" style={{ left: `calc(${elapsed * 100}% - 2px)` }} />
-            <div className="mt-2 flex justify-between text-[10px] font-semibold text-mute">
-              {['Rebuild', 'Build', 'Sharpen'].map((b) => <span key={b} style={{ color: BLOCK_COLOR[b] }}>{b}</span>)}
-            </div>
-          </div>
-        </div>
-      </Card>
-
-      {/* events */}
-      {events.map((e, i) => <EventCard key={e.event} e={e} tests={tests} delay={60 + i * 40} />)}
-
-      {/* CSS */}
-      <Card delay={200}>
-        <div className="flex items-start justify-between">
-          <Stat label="Critical swim speed" value={latestCss ? fmtTime(latestCss.secPer100) : '—'} unit="/100m" color={SWIM}
-            sub={latestCss ? `${fmtDate(latestCss.date)}${latestCss.estimate ? ' · estimate' : ''}` : 'From Test Day A'} />
-          <div className="text-right text-xs text-mute">
-            {tests.filter((t) => t.event === '400 free' || t.event === '200 free').slice(-2).map((t) => (
-              <div key={t.event + t.date}>{t.event} <span className="num text-base font-bold text-soft">{fmtTime(t.sec)}</span></div>
-            ))}
-          </div>
-        </div>
-        {latestCss && (
-          <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-            {[
-              { z: 'Z2', lo: 8.5, hi: 12.5, c: '#0e7490' },
-              { z: 'Z3', lo: -1.5, hi: 1.5, c: '#22d3ee' },
-              { z: 'Z4', lo: -5.5, hi: -2.5, c: '#a5f3fc' },
-            ].map((z) => (
-              <div key={z.z} className="rounded-xl bg-panel-2 py-2">
-                <div className="text-[11px] font-bold" style={{ color: z.c }}>{z.z}</div>
-                <div className="num text-base font-semibold">{fmtTime(latestCss.secPer100 + z.lo)}–{fmtTime(latestCss.secPer100 + z.hi)}</div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
-
-      {/* weekly volume */}
-      <Card delay={240}>
-        <div className="mb-3 flex items-baseline justify-between">
-          <div className="label">Weekly km · plan vs done</div>
-          <div className="text-xs text-mute"><span className="num text-base font-bold text-soft">{totalKm}</span> km in program</div>
-        </div>
-        <div className="flex h-32 items-end gap-1.5">
-          {weeks.map((w, i) => (
-            <div key={w.wk} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
-              <div className="relative w-full flex-1">
-                <div className="absolute bottom-0 w-full rounded-md border border-dashed" style={{ height: `${(w.km / maxKm) * 100}%`, borderColor: `${SWIM}55` }} />
-                <div className="absolute bottom-0 w-full rounded-md" style={{ height: `${(kmByWeek[i] / maxKm) * 100}%`, background: SWIM, boxShadow: `0 0 10px ${SWIM}66` }} />
-              </div>
-              <span className={`text-[9px] font-bold ${cur?.wk === w.wk ? 'text-white' : 'text-mute'}`}>{w.wk}</span>
-            </div>
-          ))}
-        </div>
-      </Card>
-
-      <Card delay={280}>
-        <div className="label mb-3">Recent swims</div>
-        {swims.length ? (
-          <ul className="space-y-2">
-            {[...swims].reverse().slice(0, 8).map((s) => (
-              <li key={s.date + s.session} className="flex items-center justify-between gap-3 rounded-2xl bg-panel-2 px-3 py-2.5">
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-semibold">{s.session}</div>
-                  <div className="truncate text-xs text-mute">{fmtDate(s.date, { weekday: 'short', day: 'numeric', month: 'short' })}{s.note ? ` · ${s.note}` : ''}</div>
-                </div>
-                <div className="num shrink-0 text-xl font-bold" style={{ color: SWIM }}>{s.estimate && '~'}{s.km}<span className="text-xs text-mute">km</span></div>
-              </li>
-            ))}
-          </ul>
-        ) : <Empty>No swims logged yet.</Empty>}
-      </Card>
-    </div>
-  )
-}
-
-/** Horizontal "distance to goal" track: slow on the left, fast on the right. */
-function EventCard({ e, tests, delay }: { e: SwimEvent; tests: AppData['swim']['tests']; delay: number }) {
-  const results = tests.filter((t) => t.event === e.event).sort((a, b) => a.date.localeCompare(b.date))
-  const latest = results[results.length - 1]
-  const best = results.length ? Math.min(...results.map((r) => r.sec)) : null
-  const slow = Math.max(e.bands['4'] ?? e.target[1], latest?.sec ?? 0) + 0.6
-  const fast = Math.min(e.pbScm, e.stretch) - 0.4
-  const pos = (s: number) => clamp((slow - s) / (slow - fast)) * 100
-  const gap = best != null ? round(best - e.target[1], 2) : null
+  const left = daysBetween(now, program.timeTrial)
+  const km = weeks.map((w) => round(swims.filter((s) => s.date >= w.start && s.date <= w.end).reduce((n, s) => n + s.km, 0), 1))
+  const i = cur ? weeks.indexOf(cur) : now < program.start ? 0 : weeks.length - 1
+  const pace = css[css.length - 1]
+  const before = css[css.length - 2]
+  const adjusted = events.some((e) => eventState(d, e).race?.adjusted)
+  const noKm = cur ? tests.filter((t) => t.date >= cur.start && t.date <= cur.end && !swims.some((s) => s.date === t.date)).map((t) => t.date) : []
 
   return (
-    <Card delay={delay}>
-      <div className="flex items-baseline justify-between">
-        <div className="num text-2xl font-bold uppercase">{e.event}</div>
-        <div className="text-right">
-          {best != null ? (
-            <>
-              <span className="num text-3xl font-extrabold" style={{ color: SWIM }}>{fmtSwim(best)}</span>
-              <div className="text-[11px] text-mute">{gap! <= 0 ? 'in the target zone 🎯' : `${fmtSwim(gap!)} s to target`}</div>
-            </>
-          ) : (
-            <span className="text-xs text-mute">No test yet</span>
-          )}
-        </div>
-      </div>
+    <>
+      <Hero photo="pool" eyebrow={cur ? `Week ${cur.wk} of ${weeks.length}, ${cur.block}` : undefined}
+        title={left > 1 ? `${left} days to go` : left === 1 ? 'Tomorrow' : left === 0 ? 'Time trial day' : 'Time trial done'}>
+        {left < 0 ? 'It was' : 'Time trial'} on {long(program.timeTrial)}.
+      </Hero>
 
-      <div className="relative mt-6 mb-7 h-2 rounded-full bg-[#1d2029]">
-        {/* target zone */}
-        <div className="absolute h-full rounded-full" style={{ left: `${pos(e.target[1])}%`, width: `${pos(e.target[0]) - pos(e.target[1])}%`, background: `${SWIM}66` }} />
-        {/* progress fill */}
-        {best != null && <div className="absolute h-full rounded-full" style={{ width: `${pos(best)}%`, background: `linear-gradient(90deg, ${SWIM}22, ${SWIM})` }} />}
-        {/* band ticks */}
-        {Object.entries(e.bands).map(([wk, s]) => (
-          <div key={wk} className="absolute top-3 -translate-x-1/2 text-[9px] font-semibold text-mute" style={{ left: `${pos(s)}%` }}>
-            <div className="mx-auto mb-0.5 h-1.5 w-px bg-mute" />wk{wk}
+      <div className="bg-water">
+        {events.map((e, n) => (
+          <div key={e.event}>
+            {n > 0 && <Divider />}
+            <Lane d={d} e={e} open={() => openSheet(`event:${e.event}`)} />
           </div>
         ))}
-        {/* PB marker */}
-        <div className="absolute -top-5 -translate-x-1/2 text-[9px] font-bold text-white" style={{ left: `${pos(e.pbScm)}%` }}>
-          PB<div className="mx-auto mt-0.5 h-3 w-0.5 bg-white" />
-        </div>
-        {best != null && (
-          <div className="pulse-dot absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-ink" style={{ left: `${pos(best)}%`, background: SWIM }} />
-        )}
       </div>
 
-      <div className="grid grid-cols-3 gap-2 text-center text-xs">
-        <div><div className="label">PB (scm)</div><div className="num text-lg font-bold">{fmtSwim(e.pbScm)}</div></div>
-        <div><div className="label">Target</div><div className="num text-lg font-bold" style={{ color: SWIM }}>{fmtSwim(e.target[0])}–{fmtSwim(e.target[1])}</div></div>
-        <div><div className="label">Stretch</div><div className="num text-lg font-bold">≤{fmtSwim(e.stretch)}</div></div>
+      <div className="px-6 pt-3">
+        <Quiet>The wall is your target. Tap a lane for the details.{adjusted && ' Tests were timed without reaction, so distances to target add it back.'}</Quiet>
+
+        <Note of={swimInsight(d, now)} />
+
+        {cur && (
+          <Section title="This week" aside={`Until ${dayName(cur.end, now).replace(/ \w+$/, '')}`}>
+            <BigNumber value={String(km[i])}>of {cur.km} km</BigNumber>
+            <Rope value={km[i]} max={cur.km} label={`${km[i]} of ${cur.km} km`} />
+            <p className="mt-2 text-[15px] text-tile">{cur.focus}.{noKm.length > 0 && ` The test on ${fmtDate(noKm[0])} has no distance logged, so this is a little low.`}</p>
+          </Section>
+        )}
+
+        {pace && (
+          <Section title="Threshold pace">
+            <BigNumber value={fmtPace(pace.secPer100)}>per 100 m</BigNumber>
+            <Quiet>
+              {before && `${Math.abs(round(before.secPer100 - pace.secPer100, 1))} s ${pace.secPer100 < before.secPer100 ? 'faster' : 'slower'} than on ${fmtDate(before.date)}. `}
+              {pace.estimate && 'Still an estimate until the next test.'}
+            </Quiet>
+            <div className="mt-3 grid grid-cols-3 gap-4">
+              {([['Easy', 8.5, 12.5], ['Threshold', -1.5, 1.5], ['Hard', -5.5, -2.5]] as const).map(([name, lo, hi]) => (
+                <div key={name}>
+                  <div className="text-[17px] font-bold whitespace-nowrap tabular-nums">{fmtTime(pace.secPer100 + lo)}–{fmtTime(pace.secPer100 + hi)}</div>
+                  <div className="text-sm text-tile">{name}</div>
+                </div>
+              ))}
+            </div>
+          </Section>
+        )}
+
+        <Section title="12-week plan">
+          <Columns start={i} items={weeks.map((w, n) => ({ key: w.wk, tick: String(w.wk), plan: w.km, done: km[n] }))}
+            read={(n) => <><b className="text-white">Week {weeks[n].wk}:</b> {km[n]} of {weeks[n].km} km. {weeks[n].focus}.</>} />
+        </Section>
+
+        <Section title="Recent swims">
+          {swims.length ? [...swims].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8).map((s) => (
+            <Row key={s.date + s.session} title={s.session} sub={fmtDate(s.date, { weekday: 'long', day: 'numeric', month: 'short' })}
+              right={<span className="num text-xl">{s.km} km</span>}>
+              {s.note || s.estimate ? <>{s.note}{s.estimate && ' Distance is an estimate.'}</> : undefined}
+            </Row>
+          )) : <Quiet>No swims logged yet.</Quiet>}
+        </Section>
       </div>
-    </Card>
+    </>
   )
 }
 
-function Waves() {
+/** m:ss.t when there are tenths to show. */
+const fmtPace = (s: number) => (s % 1 ? `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}` : fmtTime(s))
+
+/** The lane starts 10% slower than the target; the wall is the slow end of the target range. */
+const along = (sec: number, target: number) => clamp((target * 1.1 - sec) / (target * 0.1)) * 100
+
+function Lane({ d, e, open }: { d: AppData; e: SwimEvent; open: () => void }) {
+  const { best, race, gap } = eventState(d, e)
+  const pos = race ? along(race.sec, e.target[1]) : null
   return (
-    <svg className="pointer-events-none absolute inset-x-0 bottom-0 h-24 w-full opacity-30" viewBox="0 0 400 100" preserveAspectRatio="none">
-      <path d="M0,60 C60,40 120,80 200,60 C280,40 340,80 400,60 L400,100 L0,100 Z" fill="#22d3ee" opacity="0.18" />
-      <path d="M0,75 C70,58 130,92 210,74 C290,56 340,90 400,72 L400,100 L0,100 Z" fill="#22d3ee" opacity="0.22" />
-    </svg>
+    <button onClick={open} className="block w-full px-6 pt-3 pb-4 text-left active:bg-float">
+      <span className="flex items-baseline gap-2.5">
+        <span className="text-[17px] font-bold">{e.event}</span>
+        <span className="flex-1 text-sm text-foam">{gap == null ? 'No test yet' : gap <= 0 ? 'On target' : `${race!.adjusted ? `About ${gap.toFixed(1)}` : gap.toFixed(2)} s off target`}</span>
+        <span className="num text-[26px]">{best ? fmtSwim(best.sec) : '–'}</span>
+      </span>
+      <span className="relative mt-1.5 block h-[22px]" aria-hidden>
+        <span className="absolute top-[9px] right-3.5 left-0 h-1 bg-[#06303f]" />
+        {pos != null && (
+          <span className="absolute inset-y-0 right-3.5 left-0">
+            <span className="absolute top-[9px] left-0 h-1 bg-white" style={{ width: `${pos}%` }} />
+            <span className="absolute top-px size-5 -translate-x-1/2 rounded-full bg-yellow" style={{ left: `max(10px, ${pos}%)` }} />
+          </span>
+        )}
+        <span className="absolute -top-0.5 right-0 h-[26px] w-[5px] bg-white" />
+      </span>
+    </button>
+  )
+}
+
+export function EventSheet({ d, name }: { d: AppData; name: string }) {
+  const e = d.swim.events.find((x) => x.event === name)
+  if (!e) return null
+  const { tests, race, gap } = eventState(d, e)
+  const line = (label: string, value: string, note?: string) => <Row title={label} sub={note} right={<span className="num text-xl">{value}</span>} />
+  return (
+    <>
+      {race && <p className="mb-2 text-foam">{gap! <= 0 ? 'You are inside the target range.' : `About ${gap!.toFixed(1)} s to find${race.adjusted ? ', with reaction time added' : ''}.`}</p>}
+      {line('Target', `${fmtSwim(e.target[0])}–${fmtSwim(e.target[1])}`, 'Short course, by the time trial')}
+      {line('Stretch', fmtSwim(e.stretch))}
+      {line('Lifetime best', fmtSwim(e.pbScm), `Short course. Long course ${fmtSwim(e.pbLcm)}`)}
+      <Section title="Marks on the way">
+        {Object.entries(e.bands).map(([wk, s]) => (
+          <Row key={wk} title={`Week ${wk}`} sub={race ? (race.sec <= s ? 'Already there' : `${(race.sec - s).toFixed(1)} s away`) : undefined} right={<span className="num text-xl">{fmtSwim(s)}</span>} />
+        ))}
+      </Section>
+      <Section title="Tests">
+        {tests.length ? [...tests].reverse().map((t) => (
+          <div key={t.date} className="py-2">
+            <div className="flex items-baseline justify-between"><span className="font-semibold">{fmtDate(t.date, { day: 'numeric', month: 'long' })}</span><span className="num text-xl">{fmtSwim(t.sec)}</span></div>
+            {raceTime(t).adjusted && <p className="text-sm text-foam">About {raceTime(t).sec.toFixed(1)} raced.</p>}
+            {t.note && <p className="text-sm text-tile">{t.note}</p>}
+          </div>
+        )) : <Quiet>No test for this event yet.</Quiet>}
+      </Section>
+    </>
   )
 }

@@ -1,42 +1,64 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { AppData } from './lib/types'
+import { today } from './lib/calc'
 import { clearAll, getCached, getConfig, sync } from './lib/github'
-import { Header } from './components/ui'
+import { markBestsSeen, unseenBests, type Best } from './lib/insights'
+import { Sheet } from './components/ui'
 import Setup from './screens/Setup'
-import Today from './screens/Today'
+import Today, { useDay } from './screens/Today'
 import Gym from './screens/Gym'
-import Swim from './screens/Swim'
+import Swim, { EventSheet } from './screens/Swim'
 import Run from './screens/Run'
-import Progress from './screens/Progress'
+import Body from './screens/Body'
+import { NewBest, RecapSheet, SettingsSheet } from './screens/Sheets'
 
-type Tab = 'today' | 'gym' | 'swim' | 'run' | 'progress'
+type Tab = 'today' | 'gym' | 'swim' | 'run' | 'body'
+export type SheetId = 'settings' | `recap:${string}` | `event:${string}`
 
-const TABS: { id: Tab; label: string; kicker: string; title: string; color: string; icon: string }[] = [
-  { id: 'today', label: 'Fuel', kicker: 'Nutrition', title: 'Fuel', color: '#c6f432', icon: 'M12 2c3 4 6 7 6 11a6 6 0 1 1-12 0c0-2 1-4 2-5 0 2 1 3 2 3 0-3 1-6 2-9z' },
-  { id: 'gym', label: 'Gym', kicker: 'Strength', title: 'Gym', color: '#ff5a36', icon: 'M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12' },
-  { id: 'swim', label: 'Swim', kicker: 'Swimming', title: 'Swim', color: '#22d3ee', icon: 'M2 16c2 0 2-1.5 4-1.5S8 16 10 16s2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5M2 20c2 0 2-1.5 4-1.5S8 20 10 20s2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5M9 11l3-5 4 3' },
-  { id: 'run', label: 'Run', kicker: 'Running', title: 'Run', color: '#ffb020', icon: 'M13 4a2 2 0 1 0 4 0 2 2 0 1 0-4 0M5 21l4-6 3 2 1-5 4 3h3M9 9l3-2 3 3' },
-  { id: 'progress', label: 'Progress', kicker: 'Body', title: 'Progress', color: '#a78bfa', icon: 'M3 20h18M6 16l4-5 3 3 5-7' },
+const TABS: { id: Tab; label: string; icon: string }[] = [
+  { id: 'today', label: 'Today', icon: 'M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M5.600 18.400 7 17M17 7l1.400-1.400' },
+  { id: 'gym', label: 'Gym', icon: 'M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12' },
+  { id: 'swim', label: 'Swim', icon: 'M2 17c2.500 0 2.500-1.600 5-1.600S9.500 17 12 17s2.500-1.600 5-1.600S19.500 17 22 17M5 12.500l6-5 5 4.500M16.200 8.500a1.800 1.800 0 1 0 3.600 0 1.800 1.800 0 1 0-3.600 0' },
+  { id: 'run', label: 'Run', icon: 'M5 21 9 3M19 21 15 3M12 4v3M12 10.500v3M12 17v3' },
+  { id: 'body', label: 'Body', icon: 'M4 18 9 12l4 3 7-9' },
 ]
+
+const savedTab = (): Tab => {
+  const t = localStorage.getItem('comeback.tab')
+  return TABS.find((x) => x.id === t)?.id ?? 'today'
+}
 
 export default function App() {
   const [data, setData] = useState<AppData | null>(() => (getConfig() ? getCached() : null))
   const [connected, setConnected] = useState(() => !!getConfig())
-  const [tab, setTab] = useState<Tab>(() => (localStorage.getItem('comeback.tab') as Tab) || 'today')
+  const [tab, setTab] = useState<Tab>(savedTab)
+  const [date, setDate] = useDay()
   const [syncing, setSyncing] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const scroller = useRef<HTMLDivElement>(null)
+  const [best, setBest] = useState<Best[]>([])
+  const [sheet, setSheet] = useState<{ id: SheetId; open: boolean; instant: boolean } | null>(null)
+  const [scrolled, setScrolled] = useState(false)
+  const scrolls = useRef<Partial<Record<Tab, number>>>({})
+  const busy = useRef(false)
 
   const refresh = useCallback(async () => {
     const cfg = getConfig()
-    if (!cfg) return
+    if (!cfg || busy.current) return
+    busy.current = true
     setSyncing(true)
-    setErr(null)
     try {
-      setData(await sync(cfg))
+      const fresh = await sync(cfg)
+      setData(fresh)
+      setErr(null)
+      const news = unseenBests(fresh, today())
+      markBestsSeen(fresh)
+      if (news.length) setBest(news)
     } catch (e) {
-      setErr((e as Error).message)
+      // fetch throws a TypeError when it can't connect at all
+      setErr(!navigator.onLine ? "You're offline." : e instanceof TypeError ? "Couldn't reach GitHub." : (e as Error).message)
     } finally {
+      busy.current = false
       setSyncing(false)
     }
   }, [])
@@ -51,58 +73,108 @@ export default function App() {
   }, [connected, refresh])
 
   useEffect(() => {
+    const on = () => setScrolled(window.scrollY > 120)
+    window.addEventListener('scroll', on, { passive: true })
+    return () => window.removeEventListener('scroll', on)
+  }, [])
+
+  // Sheets live in the browser history, so the iPhone's edge swipe closes them.
+  useEffect(() => {
+    if (history.state?.sheet) history.replaceState(null, '')
+    const pop = (e: PopStateEvent) => {
+      const id = e.state?.sheet as SheetId | undefined
+      setSheet((s) => (id ? { id, open: true, instant: false } : s && { ...s, open: false, instant: !!e.hasUAVisualTransition }))
+    }
+    window.addEventListener('popstate', pop)
+    return () => window.removeEventListener('popstate', pop)
+  }, [])
+  const openSheet = (id: SheetId) => { history.pushState({ sheet: id }, ''); setSheet({ id, open: true, instant: false }) }
+  const closeSheet = () => { if (history.state?.sheet) history.back() }
+
+  // each tab keeps its own scroll position
+  useLayoutEffect(() => {
     localStorage.setItem('comeback.tab', tab)
-    window.scrollTo({ top: 0 })
+    window.scrollTo({ top: scrolls.current[tab] ?? 0, behavior: 'instant' })
   }, [tab])
+  const go = (next: Tab, then?: () => void) => {
+    if (next === tab) return window.scrollTo({ top: 0, behavior: 'smooth' })
+    scrolls.current[tab] = window.scrollY
+    const update = () => flushSync(() => { setTab(next); then?.() })
+    // a second tap starts a new transition, which ends the running one straight away
+    if (document.startViewTransition) document.startViewTransition(update).finished.catch(() => {})
+    else update()
+  }
+  const openDay = (x: string) => { scrolls.current.today = 0; go('today', () => setDate(x)) }
 
-  if (!connected) return <Setup onDone={(d) => { setData(d); setConnected(true) }} />
+  if (!connected) return <Setup onDone={(d) => { setData(d); markBestsSeen(d); setConnected(true) }} />
 
-  const t = TABS.find((x) => x.id === tab)!
-  const synced = data ? new Date(data.syncedAt) : null
-
+  const id = sheet?.id
+  const arg = id?.split(':')[1] ?? ''
   return (
-    <div ref={scroller} className="mx-auto min-h-dvh max-w-[520px] pb-28">
-      <Header
-        kicker={t.kicker} title={t.title} accent={t.color}
-        right={
-          <button onClick={refresh} onDoubleClick={() => { if (confirm('Disconnect and forget the key on this device?')) { clearAll(); location.reload() } }}
-            className="flex items-center gap-1.5 rounded-full bg-panel-2 px-3 py-1.5 text-[11px] font-semibold text-mute">
-            <span className={`size-1.5 rounded-full ${err ? 'bg-red-400' : syncing ? 'animate-pulse bg-fuel' : 'bg-fuel'}`} />
-            {syncing ? 'Syncing' : err ? 'Offline' : synced ? synced.toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit' }) : 'Sync'}
-          </button>
-        }
-      />
-
-      {err && <div className="mx-4 mb-3 rounded-xl bg-[#2a1616] px-3 py-2 text-xs text-red-300">{err}{data && ' Showing the last synced data.'}</div>}
+    <div className="mx-auto min-h-dvh max-w-[520px] pb-32">
+      <div className={`statusbar ${scrolled ? 'on' : ''}`} />
+      <div className="absolute inset-x-0 z-10 mx-auto flex max-w-[520px] justify-end px-3" style={{ top: 'calc(env(safe-area-inset-top) + 8px)' }}>
+        <button onClick={() => openSheet('settings')} aria-label={err ? 'Settings, sync problem' : 'Settings'} className="relative grid size-11 place-items-center rounded-full">
+          <svg viewBox="0 0 24 24" className={`size-6 ${syncing ? 'spin' : ''}`} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            {syncing ? <path d="M20 12a8 8 0 1 1-2.500-5.800M20 3v4.500h-4.500" /> : <path d="M4 7h9M19 7h1M4 17h1M11 17h9M13 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0M5 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0" />}
+          </svg>
+          {err && <span className="absolute top-1.5 right-1.5 size-3 rounded-full border-2 border-deep bg-red" />}
+        </button>
+      </div>
 
       {data ? (
-        <main key={tab}>
-          {tab === 'today' && <Today d={data} />}
+        <main>
+          {tab === 'today' && <Today d={data} date={date} setDate={setDate} openSheet={openSheet} />}
           {tab === 'gym' && <Gym d={data} />}
-          {tab === 'swim' && <Swim d={data} />}
+          {tab === 'swim' && <Swim d={data} openSheet={openSheet} />}
           {tab === 'run' && <Run d={data} />}
-          {tab === 'progress' && <Progress d={data} />}
+          {tab === 'body' && <Body d={data} openSheet={openSheet} openDay={openDay} />}
+          {err && <p role="status" className="mx-6 mt-8 text-[15px] text-foam">{err} Showing what was synced last.</p>}
         </main>
-      ) : (
-        <div className="px-4 pt-20 text-center text-sm text-mute">{syncing ? 'Loading your data…' : 'No data yet.'}</div>
-      )}
+      ) : <Loading err={syncing ? null : err} retry={refresh} />}
 
-      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-10 border-t border-line bg-ink/85 backdrop-blur-xl">
-        <div className="mx-auto grid max-w-[520px] grid-cols-5 px-2 pt-2">
+      <nav aria-label="Tabs" className="tabbar fixed inset-x-0 bottom-0 z-10 bg-deep">
+        <div className="mx-auto grid max-w-[520px] grid-cols-5 px-2 pt-1.5">
           {TABS.map((x) => {
             const on = x.id === tab
             return (
-              <button key={x.id} onClick={() => setTab(x.id)} className="flex flex-col items-center gap-1 py-1">
-                <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke={on ? x.color : '#5d6475'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-                  style={on ? { filter: `drop-shadow(0 0 6px ${x.color})` } : undefined}>
-                  <path d={x.icon} />
-                </svg>
-                <span className="text-[10px] font-bold tracking-wide" style={{ color: on ? x.color : '#5d6475' }}>{x.label}</span>
+              <button key={x.id} onClick={() => go(x.id)} aria-current={on ? 'page' : undefined} className={`flex min-h-13 flex-col items-center justify-center gap-0.5 text-[13px] ${on ? 'font-bold text-white' : 'font-medium text-[#8db4be]'}`}>
+                <svg viewBox="0 0 24 24" className="size-[26px]" fill="none" stroke={on ? '#ffc93c' : 'currentColor'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={x.icon} /></svg>
+                {x.label}
               </button>
             )
           })}
         </div>
       </nav>
+
+      {data && (
+        <Sheet open={!!sheet?.open} instant={!!sheet?.instant} onClose={closeSheet} title={id === 'settings' ? 'Settings' : id?.startsWith('recap') ? 'Weekly recap' : arg}>
+          {id === 'settings' && <SettingsSheet key={String(sheet?.open)} syncedAt={data.syncedAt} syncing={syncing} err={err} onSync={refresh} onDisconnect={() => { clearAll(); location.reload() }} />}
+          {id?.startsWith('recap') && <RecapSheet key={id} d={data} start={arg} />}
+          {id?.startsWith('event') && <EventSheet d={data} name={arg} />}
+        </Sheet>
+      )}
+      {best.length > 0 && <NewBest list={best} onClose={() => setBest([])} />}
+    </div>
+  )
+}
+
+/** First load only. After that the last synced data shows straight away. */
+function Loading({ err, retry }: { err: string | null; retry: () => void }) {
+  if (err)
+    return (
+      <div className="px-6 pt-[30vh]">
+        <h1 className="title">Couldn't load your data</h1>
+        <p className="mt-3 text-foam">{err}</p>
+        <button onClick={retry} className="mt-6 min-h-12 w-full rounded-2xl bg-white font-bold text-deep">Try again</button>
+      </div>
+    )
+  return (
+    <div className="px-6" role="status" aria-label="Loading your data" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 150px)' }}>
+      <div className="skeleton h-4 w-40" /><div className="skeleton mt-3 h-10 w-64" /><div className="skeleton mt-14 h-14 w-52" />
+      <div className="skeleton mt-4 h-5" />
+      <div className="mt-8 grid grid-cols-3 gap-4">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-14" />)}</div>
+      {[0, 1, 2].map((i) => <div key={i} className="skeleton mt-6 h-10" />)}
     </div>
   )
 }

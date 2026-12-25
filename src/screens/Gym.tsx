@@ -1,224 +1,155 @@
 import { useMemo, useState } from 'react'
-import type { AppData, NextTarget } from '../lib/types'
+import type { AppData } from '../lib/types'
 import {
-  MUSCLE_LABEL, MUSCLES, addDays, activityOn, exercisesFor, fmtDate, isTimed, liftHistory, muscleVolume, planFor, repHistory, round, setCount, today,
+  MUSCLES, MUSCLE_LABEL, addDays, dayName, exercisesFor, fmtDate, isTimed, liftHistory, muscleVolume, nextSession, repHistory, round, setCount, splitTarget, today,
 } from '../lib/calc'
+import { gymInsight } from '../lib/insights'
 import Anatomy from '../components/Anatomy'
-import { Bar, Card, Empty, Pill, Stat } from '../components/ui'
+import { Hero, Note, Quiet, Rope, Row, Section, Segmented, Spark } from '../components/ui'
 
-const LIFT = '#ff5a36'
+type View = 'next' | 'muscles' | 'lifts' | 'log'
 
 export default function Gym({ d }: { d: AppData }) {
   const now = today()
-  const [range, setRange] = useState<7 | 28>(7)
-  const [muscle, setMuscle] = useState<string | null>(null)
-
-  const sessions = useMemo(
-    () => d.gym.sessions.filter((s) => s.date > addDays(now, -range) && s.date <= now),
-    [d, now, range],
-  )
-  const vol = useMemo(() => muscleVolume(d, sessions), [d, sessions])
-  // ~10 hard sets a week per muscle = full glow
-  const full = range === 7 ? 10 : 36
-  const heat = Object.fromEntries(Object.entries(vol).map(([m, v]) => [m, Math.min(1, v / full)]))
-  const totalSets = sessions.reduce((n, s) => n + s.exercises.reduce((k, e) => k + setCount(e), 0), 0)
-  const ranked = MUSCLES.map((m) => ({ m, v: vol[m] ?? 0 })).sort((a, b) => b.v - a.v)
-  const missed = ranked.filter((r) => r.v === 0).map((r) => MUSCLE_LABEL[r.m])
-
+  const [view, setView] = useState<View>('next')
   const next = nextSession(d, now)
-  const lifts = liftHistory(d)
-  const reps = repHistory(d)
-  const byRecent = (a: [string, { date: string }[]], b: [string, { date: string }[]]) =>
-    b[1][b[1].length - 1].date.localeCompare(a[1][a[1].length - 1].date)
-  const liftCards = Object.entries(lifts).filter(([, p]) => p.length > 1).sort(byRecent)
-  const singles = [
-    ...Object.entries(lifts).filter(([, p]) => p.length === 1).map(([n, p]) => ({ n, date: p[0].date, txt: `${p[0].kg} kg × ${p[0].reps}` })),
-    ...Object.entries(reps).map(([n, p]) => ({ n, date: p[p.length - 1].date, txt: `${p[p.length - 1].reps} ${isTimed(n) ? 's' : 'reps'}` })),
-  ].sort((a, b) => b.date.localeCompare(a.date))
-
   return (
-    <div className="space-y-3 px-4">
-      <Card className="glow-lift">
-        <div className="mb-2 flex items-center justify-between">
-          <div className="label">Muscles trained</div>
-          <div className="flex rounded-full bg-panel-2 p-0.5 text-[11px] font-bold">
-            {([7, 28] as const).map((r) => (
-              <button key={r} onClick={() => setRange(r)} className={`rounded-full px-3 py-1 ${range === r ? 'bg-lift text-ink' : 'text-mute'}`}>
-                {r === 7 ? '7 days' : '4 weeks'}
-              </button>
-            ))}
-          </div>
+    <>
+      <Hero photo="bar" eyebrow={next ? dayName(next.date, now) : undefined} title={next?.name ?? 'No session planned'}>
+        {next && [next.targets.length ? `${next.targets.length} exercises.` : '', next.aside ? `${next.aside.charAt(0).toUpperCase()}${next.aside.slice(1)}.` : ''].join(' ').trim()}
+      </Hero>
+      <div className="px-6 pt-1">
+        <Segmented label="Gym views" value={view} onChange={setView}
+          options={[{ id: 'next', label: 'Next' }, { id: 'muscles', label: 'Muscles' }, { id: 'lifts', label: 'Lifts' }, { id: 'log', label: 'Log' }]} />
+        <div className="mt-5">
+          {view === 'next' && <Next d={d} next={next} now={now} />}
+          {view === 'muscles' && <Muscles d={d} now={now} />}
+          {view === 'lifts' && <Lifts d={d} />}
+          {view === 'log' && <Log d={d} />}
         </div>
-        <Anatomy heat={heat} color={LIFT} selected={muscle} onPick={(m) => setMuscle(muscle === m ? null : m)} />
-        <div className="mt-1 flex items-center justify-center gap-2 text-[10px] text-mute">
-          <span>less</span>
-          <div className="h-1.5 w-28 rounded-full" style={{ background: `linear-gradient(90deg, #1f232d, ${LIFT}55, ${LIFT})` }} />
-          <span>more</span>
-          <span className="ml-2">· tap a muscle</span>
-        </div>
+      </div>
+    </>
+  )
+}
 
-        {muscle && <MuscleDetail d={d} sessions={sessions} muscle={muscle} vol={vol[muscle] ?? 0} />}
-
-        <div className="mt-4 grid grid-cols-3 gap-3 border-t border-line pt-4">
-          <Stat label="Sessions" value={sessions.length} color={LIFT} />
-          <Stat label="Sets" value={totalSets} />
-          <Stat label="Muscles" value={ranked.filter((r) => r.v > 0).length} unit={`/${MUSCLES.length}`} />
-        </div>
-      </Card>
-
-      <Card delay={60}>
-        <div className="label mb-3">Sets per muscle · {range === 7 ? 'last 7 days' : 'last 4 weeks'}</div>
-        <div className="space-y-2">
-          {ranked.filter((r) => r.v > 0).map((r) => (
-            <button key={r.m} onClick={() => setMuscle(r.m)} className="flex w-full items-center gap-3 text-left">
-              <span className="w-24 shrink-0 text-xs text-soft">{MUSCLE_LABEL[r.m]}</span>
-              <Bar value={r.v} max={full} color={LIFT} height={6} />
-              <span className="num w-8 shrink-0 text-right text-sm font-bold">{round(r.v, 1)}</span>
-            </button>
-          ))}
-          {!ranked.some((r) => r.v > 0) && <Empty>No sessions logged in this window.</Empty>}
-        </div>
-        {missed.length > 0 && missed.length < MUSCLES.length && (
-          <div className="mt-3 text-xs text-mute">Not hit: {missed.join(', ')}</div>
-        )}
-      </Card>
-
-      {next && (
-        <Card delay={100}>
-          <div className="mb-3 flex items-center justify-between">
-            <div>
-              <div className="label">Next session</div>
-              <div className="num mt-1 text-2xl font-bold uppercase">{next.name}</div>
-            </div>
-            <Pill color={LIFT}>{next.date === now ? 'Today' : fmtDate(next.date, { weekday: 'short', day: 'numeric', month: 'short' })}</Pill>
-          </div>
-          {next.targets.length ? (
-            <div className="divide-y divide-line">
-              {next.targets.map((t) => (
-                <div key={t.exercise} className="py-2.5">
-                  <div className="text-sm font-semibold">{t.exercise}</div>
-                  <div className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
-                    <span className="text-mute">Last</span><span className="text-soft">{t.last}</span>
-                    <span className="font-bold" style={{ color: LIFT }}>Next</span><span>{t.next}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : <Empty>No targets written for {next.name} yet.</Empty>}
-        </Card>
-      )}
-
-      <Card delay={140}>
-        <div className="label mb-3">Lift progress <span className="normal-case tracking-normal">(best set, est. 1RM)</span></div>
-        <div className="grid grid-cols-2 gap-2">
-          {liftCards.map(([name, pts]) => {
-            const last = pts[pts.length - 1]
-            const diff = pts.length > 1 ? last.e1rm - pts[0].e1rm : 0
-            return (
-              <div key={name} className="rounded-2xl bg-panel-2 p-3">
-                <div className="truncate text-xs font-semibold text-soft">{name}</div>
-                <div className="num mt-1 text-2xl font-bold">
-                  {last.kg}<span className="text-sm text-mute">kg × {last.reps}</span>
-                </div>
-                <div className="mt-1 h-8"><Spark values={pts.map((p) => p.e1rm)} /></div>
-                <div className={`text-[11px] font-bold ${diff >= 0 ? 'text-fuel' : 'text-lift'}`}>
-                  {diff >= 0 ? '▲' : '▼'} {Math.abs(round(diff, 1))} kg e1RM ({pts.length})
-                </div>
+function Next({ d, next, now }: { d: AppData; next: ReturnType<typeof nextSession>; now: string }) {
+  return (
+    <>
+      <Section>
+        {next?.targets.length ? next.targets.map((t) => {
+          const { load, rest } = splitTarget(t.next)
+          const last = splitTarget(t.last)
+          return (
+            <div key={t.exercise} className="py-2.5">
+              <div className="flex items-baseline justify-between gap-4">
+                <h3 className="font-semibold">{t.exercise}</h3>
+                {load && <span className="shrink-0 text-lg font-bold tabular-nums">{load}</span>}
               </div>
+              {rest && <p className="text-[15px] text-foam">{rest.replace(/^× ([\d–]+)/, '$1 reps')}</p>}
+              <p className="text-sm text-tile">Last: {last.load ? `${last.load}${/^[×(]/.test(last.rest) ? ' ' : ', '}${last.rest}` : last.rest}</p>
+            </div>
+          )
+        }) : <Quiet>{next ? `No targets written for ${next.name} yet. Ask your Gym project for them.` : 'Nothing in the schedule for the next week.'}</Quiet>}
+      </Section>
+      <Note of={gymInsight(d, now)} />
+    </>
+  )
+}
+
+function Muscles({ d, now }: { d: AppData; now: string }) {
+  const [range, setRange] = useState<'7' | '28'>('7')
+  const [muscle, setMuscle] = useState<string | null>(null)
+  const days = Number(range)
+  const sessions = useMemo(() => d.gym.sessions.filter((s) => s.date > addDays(now, -days) && s.date <= now), [d, now, days])
+  // always per week, so both ranges read on the same scale: 10 sets a week fills the rope
+  const vol = useMemo(() => Object.fromEntries(Object.entries(muscleVolume(d, sessions)).map(([m, v]) => [m, round(v / (days / 7), 1)])), [d, sessions, days])
+  const heat = Object.fromEntries(Object.entries(vol).map(([m, v]) => [m, Math.min(1, v / 10)]))
+  const ranked = MUSCLES.map((m) => ({ m, v: vol[m] ?? 0 })).sort((a, b) => b.v - a.v)
+  const rest = ranked.filter((r) => !r.v).map((r) => MUSCLE_LABEL[r.m].toLowerCase())
+  const list = muscle ? exercisesFor(d, sessions, muscle) : []
+  return (
+    <>
+      <Segmented label="Period" value={range} onChange={setRange} options={[{ id: '7', label: 'Last 7 days' }, { id: '28', label: 'Last 4 weeks' }]} />
+      <div className="mt-4"><Anatomy heat={heat} selected={muscle} onPick={(m) => setMuscle(muscle === m ? null : m)} /></div>
+      <div className="min-h-20 pt-2" aria-live="polite">
+        {muscle ? (
+          <>
+            <h2 className="h2">{MUSCLE_LABEL[muscle]}: {vol[muscle] ?? 0} sets{days > 7 ? ' a week' : ''}</h2>
+            {list.length ? list.slice().reverse().map((x, i) => (
+              <div key={i} className="flex justify-between gap-4 py-1 text-[15px]">
+                <span className="text-foam">{x.name}{!x.primary && ' (helps)'}</span><span className="shrink-0 text-tile">{x.sets} sets, {fmtDate(x.date)}</span>
+              </div>
+            )) : <Quiet>Not trained in this period.</Quiet>}
+          </>
+        ) : <Quiet>Brighter means more sets. Tap a muscle to see what trained it.</Quiet>}
+      </div>
+      <Section title="Sets a week" aside="One float is one set">
+        {ranked.filter((r) => r.v > 0).map((r) => (
+          <button key={r.m} onClick={() => { setMuscle(r.m); window.scrollTo({ top: 180, behavior: 'smooth' }) }} className="flex min-h-11 w-full items-center gap-3 text-left">
+            <span className="w-24 shrink-0 text-[15px]">{MUSCLE_LABEL[r.m]}</span>
+            <span className="flex-1"><Rope n={10} end={0} value={r.v} max={10} label={`${r.v} sets`} /></span>
+            <span className="w-9 shrink-0 text-right font-bold tabular-nums">{r.v}</span>
+          </button>
+        ))}
+        {rest.length > 0 && <p className="mt-2 text-[15px] text-tile">{rest.length === MUSCLES.length ? 'No sessions logged in this period.' : `Not trained: ${rest.join(', ')}.`}</p>}
+      </Section>
+    </>
+  )
+}
+
+function Lifts({ d }: { d: AppData }) {
+  const all = Object.entries(liftHistory(d)).sort((a, b) => b[1][b[1].length - 1].date.localeCompare(a[1][a[1].length - 1].date))
+  const once = [
+    ...all.filter(([, p]) => p.length === 1).map(([n, p]) => ({ n, date: p[0].date, txt: `${p[0].kg} kg × ${p[0].reps}` })),
+    ...Object.entries(repHistory(d)).map(([n, p]) => ({ n, date: p[p.length - 1].date, txt: `${p[p.length - 1].reps} ${isTimed(n) ? 's' : 'reps'}` })),
+  ].sort((a, b) => b.date.localeCompare(a.date))
+  const trends = all.filter(([, p]) => p.length > 1)
+  return (
+    <>
+      <Section title="Progress">
+        <Quiet>Best set each session. The change is in estimated one-rep max, so reps count too.</Quiet>
+        <div className="mt-2">
+          {trends.map(([name, p]) => {
+            const last = p[p.length - 1]
+            const diff = round(last.e1rm - p[0].e1rm, 1)
+            return (
+              <Row key={name} title={name} sub={diff === 0 ? 'No change yet' : `${diff > 0 ? 'Up' : 'Down'} ${Math.abs(diff)} kg in ${p.length} sessions`}
+                right={<span className="flex items-center gap-3"><Spark values={p.map((x) => x.e1rm)} /><span className="w-[92px] text-right font-bold tabular-nums">{last.kg} kg × {last.reps}</span></span>} />
             )
           })}
+          {!trends.length && <Quiet>A lift shows up here once it has been logged twice.</Quiet>}
         </div>
-        {!liftCards.length && <Empty>Trends appear once a lift has been logged twice.</Empty>}
-        {singles.length > 0 && (
-          <div className="mt-3">
-            <div className="label mb-1">Latest bests</div>
-            <div className="divide-y divide-line">
-              {singles.map((s) => (
-                <div key={s.n} className="flex items-center justify-between py-1.5 text-xs">
-                  <span className="text-soft">{s.n}</span>
-                  <span><b className="num text-sm">{s.txt}</b> <span className="text-mute">· {fmtDate(s.date)}</span></span>
-                </div>
-              ))}
+      </Section>
+      {once.length > 0 && (
+        <Section title="Latest">
+          {once.map((s) => <Row key={s.n} title={s.n} right={<><span className="font-bold tabular-nums">{s.txt}</span><span className="block text-sm text-tile">{fmtDate(s.date)}</span></>} />)}
+        </Section>
+      )}
+    </>
+  )
+}
+
+function Log({ d }: { d: AppData }) {
+  const list = [...d.gym.sessions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 16)
+  if (!list.length) return <Quiet>No sessions logged yet.</Quiet>
+  return (
+    <>
+      {list.map((s) => (
+        <Row key={s.date + s.name} title={s.name} sub={fmtDate(s.date, { weekday: 'long', day: 'numeric', month: 'long' })}
+          right={<span className="text-[15px] text-foam">{s.exercises.reduce((n, e) => n + setCount(e), 0)} sets</span>}>
+          {s.note && <p className="mb-2 text-tile">{s.note}</p>}
+          {s.exercises.map((e) => (
+            <div key={e.name} className="flex justify-between gap-4 py-1">
+              <span>{e.name}</span><span className="text-right text-tile">{fmtSets(e.sets, isTimed(e.name))}</span>
             </div>
-          </div>
-        )}
-      </Card>
-
-      <Card delay={180}>
-        <div className="label mb-3">Session log</div>
-        <div className="space-y-2">
-          {[...d.gym.sessions].reverse().slice(0, 8).map((s) => (
-            <details key={s.date + s.name} className="group rounded-2xl bg-panel-2 px-3 py-2.5">
-              <summary className="flex cursor-pointer list-none items-center justify-between">
-                <span className="font-semibold">{s.name}</span>
-                <span className="text-xs text-mute">{fmtDate(s.date, { weekday: 'short', day: 'numeric', month: 'short' })} ›</span>
-              </summary>
-              {s.note && <div className="mt-1 text-xs text-mute">{s.note}</div>}
-              <ul className="mt-2 space-y-1 text-xs">
-                {s.exercises.map((e) => (
-                  <li key={e.name} className="flex justify-between gap-2">
-                    <span className="text-soft">{e.name}</span>
-                    <span className="text-right text-mute">{fmtSets(e.sets, isTimed(e.name))}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
           ))}
-        </div>
-      </Card>
-    </div>
+        </Row>
+      ))}
+    </>
   )
 }
 
-function MuscleDetail({ d, sessions, muscle, vol }: { d: AppData; sessions: AppData['gym']['sessions']; muscle: string; vol: number }) {
-  const list = exercisesFor(d, sessions, muscle)
-  return (
-    <div className="mt-3 rounded-2xl bg-panel-2 p-3">
-      <div className="flex items-baseline justify-between">
-        <div className="num text-xl font-bold uppercase" style={{ color: LIFT }}>{MUSCLE_LABEL[muscle]}</div>
-        <div className="text-xs text-mute">{round(vol, 1)} weighted sets</div>
-      </div>
-      {list.length ? (
-        <ul className="mt-2 space-y-1 text-xs">
-          {list.map((x, i) => (
-            <li key={i} className="flex justify-between">
-              <span className="text-soft">{x.name} {!x.primary && <span className="text-mute">(assist)</span>}</span>
-              <span className="text-mute">{x.sets} sets · {fmtDate(x.date)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : <div className="mt-1 text-xs text-mute">Not trained in this window.</div>}
-    </div>
-  )
-}
-
-function Spark({ values }: { values: number[] }) {
-  const lo = Math.min(...values)
-  const hi = Math.max(...values)
-  const pts = values.map((v, i) => `${(i / (values.length - 1)) * 100},${hi === lo ? 14 : 26 - ((v - lo) / (hi - lo)) * 22}`)
-  return (
-    <svg viewBox="0 0 100 30" preserveAspectRatio="none" className="h-full w-full">
-      <polyline points={pts.join(' ')} fill="none" stroke={LIFT} strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function fmtSets(sets: AppData['gym']['sessions'][0]['exercises'][0]['sets'], timed = false) {
-  if (!sets.length) return 'done'
-  return sets
-    .map((s) => `${s.x ? `${s.x}×` : ''}${s.kg != null ? `${s.kg}kg×` : ''}${s.reps}${s.repsMax ? `-${s.repsMax}` : ''}${timed ? ' s' : ''}`)
-    .join(', ')
-}
-
-function nextSession(d: AppData, now: string): { date: string; name: string; targets: NextTarget[] } | null {
-  for (let i = 0; i < 8; i++) {
-    const date = addDays(now, i)
-    const p = planFor(d, date)
-    if (!p.gym || p.gym.toLowerCase().startsWith('optional')) continue
-    if (i === 0 && activityOn(d, date).gym) continue
-    const key = Object.keys(d.gym.nextTargets).find((k) => p.gym!.toLowerCase().includes(k.toLowerCase()))
-    const targets = key ? (d.gym.nextTargets[key] as NextTarget[]) : []
-    return { date, name: p.gym, targets }
-  }
-  return null
+function fmtSets(sets: AppData['gym']['sessions'][0]['exercises'][0]['sets'], timed: boolean) {
+  if (!sets.length) return 'Done'
+  return sets.map((s) => `${s.x ? `${s.x} × ` : ''}${s.kg != null ? `${s.kg} kg × ` : ''}${s.reps}${s.repsMax ? `–${s.repsMax}` : ''}${timed ? ' s' : ''}`).join(', ')
 }

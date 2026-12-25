@@ -19,4 +19,16 @@ npm run dev
 On Windows machines where Smart App Control blocks native Node add-ons, set `NAPI_RS_FORCE_WASI=1`
 before `npm run dev` / `npm run build` to use the WebAssembly builds.
 
+## Check it
+
+`tools/` drives the app in Edge at iPhone 15 size, with data served from a local clone of the data repo.
+
+```sh
+node tools/shoot.cjs http://localhost:4173/ <data repo> <output dir> [ISO time]     # screenshots of every screen
+node tools/gestures.cjs http://localhost:4173/ <data repo> <output dir>             # swipes, sheets, back, layout
+node tools/icons.cjs public                                                         # redraw the app icon
+```
+
+Photos are from Unsplash (Unsplash License). The font is Archivo (SIL Open Font License), bundled in `src/assets`.
+
 Pushing to `main` builds and deploys to GitHub Pages (`.github/workflows/deploy.yml`).

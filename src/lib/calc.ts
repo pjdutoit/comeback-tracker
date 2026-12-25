@@ -1,4 +1,4 @@
-import type { AppData, DayPlan, FoodDay, GymSession, Targets } from './types'
+import type { AppData, DayPlan, FoodDay, GymSession, NextTarget, SwimEvent, Targets } from './types'
 
 // ---------- dates (all in South African time) ----------
 
@@ -24,7 +24,8 @@ export function weekday(date: string): string {
 }
 
 export function fmtDate(date: string, opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }) {
-  return new Date(date + 'T12:00:00Z').toLocaleDateString('en-ZA', { ...opts, timeZone: 'UTC' })
+  // en-ZA writes "Mon, 07 Dec"; plain "Mon 7 Dec" reads better
+  return new Date(date + 'T12:00:00Z').toLocaleDateString('en-ZA', { ...opts, timeZone: 'UTC' }).replace(',', '').replace(/\b0(\d)\b/, '$1')
 }
 
 export function fmtTime(sec: number): string {
@@ -40,6 +41,20 @@ export function fmtSwim(sec: number): string {
 export function lastNDays(end: string, n: number): string[] {
   return Array.from({ length: n }, (_, i) => addDays(end, i - n + 1))
 }
+
+/** Monday of the week a date falls in. */
+export function mondayOf(date: string): string {
+  return addDays(date, -((new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7))
+}
+
+/** "Today", "Tomorrow", "Yesterday", or the full date. */
+export function dayName(date: string, now: string): string {
+  const n = daysBetween(now, date)
+  return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : fmtDate(date, { weekday: 'long', day: 'numeric', month: 'long' })
+}
+
+/** Whole number with a thin gap for thousands. */
+export const fmtInt = (n: number) => Math.round(n).toLocaleString('en-ZA')
 
 // ---------- nutrition ----------
 
@@ -91,6 +106,76 @@ export function activityOn(d: AppData, date: string): Activity {
     gym: d.gym.sessions.some((s) => s.date === date),
     run: d.run.runs.some((r) => r.date === date),
   }
+}
+
+/** True when the plan text is an actual session, not "Off", "Rest" or "Optional". */
+export const isReal = (s: string | null | undefined): s is string => !!s && !/^(off|optional|rest)/i.test(s)
+
+/** Plan text without bracketed asides and optional extras: "Upper B (moved from Fri)" -> "Upper B". */
+export const cleanName = (s: string) => s.replace(/\s*\(.*?\)/g, '').replace(/\s*\+\s*optional.*$/i, '').trim()
+
+/** First day anything was logged. Earlier days are not "missed". */
+export function firstDay(d: AppData): string {
+  return [d.body.start.date, ...d.gym.sessions.map((s) => s.date), ...d.run.runs.map((r) => r.date), ...d.swim.swims.map((s) => s.date)].sort()[0]
+}
+
+export function dayStatus(d: AppData, date: string, now: string) {
+  const a = activityOn(d, date)
+  const p = planFor(d, date)
+  const n = +a.swim + +a.gym + +a.run
+  const before = date < firstDay(d)
+  const missed = !before && date < now && n === 0 && (isReal(p.swim) || isReal(p.gym) || isReal(p.run))
+  return { date, n, a, before, missed }
+}
+
+export type Session = { kind: 'swim' | 'gym' | 'run'; name: string; done: boolean; detail: string }
+
+/** The day's sessions in order: what was planned plus anything extra that was logged. */
+export function sessionsOn(d: AppData, date: string): Session[] {
+  const plan = planFor(d, date)
+  const act = activityOn(d, date)
+  const out: Session[] = []
+
+  if (act.swim || isReal(plan.swim)) {
+    const swims = d.swim.swims.filter((s) => s.date === date)
+    const tests = d.swim.tests.filter((t) => t.date === date)
+    const km = round(swims.reduce((n, s) => n + s.km, 0), 1)
+    const stats = [km ? `${km} km` : '', ...tests.map((t) => `${t.event} ${fmtSwim(t.sec)}`)].filter(Boolean).join(', ')
+    out.push({ kind: 'swim', name: tests.length || /^test/i.test(plan.swim ?? '') ? 'Swim test' : 'Swim', done: act.swim, detail: act.swim ? stats : plan.swim! })
+  }
+  if (act.gym || isReal(plan.gym)) {
+    const logged = d.gym.sessions.filter((s) => s.date === date)
+    const ex = logged.flatMap((s) => s.exercises)
+    out.push({
+      kind: 'gym', name: logged.length ? logged.map((s) => s.name).join(' + ') : cleanName(plan.gym!), done: act.gym,
+      detail: act.gym ? `${ex.length} exercises, ${ex.reduce((n, e) => n + setCount(e), 0)} sets` : plan.gym!,
+    })
+  }
+  if (act.run || isReal(plan.run)) {
+    const runs = d.run.runs.filter((r) => r.date === date)
+    const km = round(runs.reduce((n, r) => n + r.km, 0), 2)
+    const sec = runs.reduce((n, r) => n + r.timeSec, 0)
+    const text = plan.run ?? ''
+    out.push({
+      kind: 'run', name: runs.some((r) => r.long) || /^long/i.test(text) ? 'Long run' : /^easy/i.test(text) ? 'Easy run' : 'Run', done: act.run,
+      detail: act.run ? `${km} km at ${fmtTime(sec / km)} per km` : text,
+    })
+  }
+  return out
+}
+
+/** One-line story for the top of the Today screen. */
+export function dayTitle(sessions: Session[], date: string, now: string): string {
+  // no-break spaces keep "Upper A" on one line
+  const names = (list: Session[]) =>
+    list.map((s, i) => (i && s.kind !== 'gym' ? s.name.toLowerCase() : s.name).replace(/ (?=\S+$)/, '\u00a0')).join(', ').replace(/, ([^,]*)$/, ' and $1')
+  const done = sessions.filter((s) => s.done)
+  const todo = sessions.filter((s) => !s.done)
+  if (!sessions.length) return 'Rest day'
+  if (date < now) return done.length ? `${names(done)} done` : 'Nothing logged'
+  if (!todo.length) return `${names(done)} done`
+  if (done.length) return `${names(done)} done, ${todo[0].kind === 'gym' ? todo[0].name : todo[0].name.toLowerCase()} next`
+  return names(todo)
 }
 
 // ---------- gym ----------
@@ -174,6 +259,49 @@ export function repHistory(d: AppData): Record<string, { date: string; reps: num
       ;(out[ex.name] ??= []).push({ date: s.date, reps })
     }
   return out
+}
+
+/** The next planned gym session that isn't done yet, with its written targets. */
+export function nextSession(d: AppData, now: string): { date: string; name: string; aside: string | null; targets: NextTarget[] } | null {
+  for (let i = 0; i < 8; i++) {
+    const date = addDays(now, i)
+    const p = planFor(d, date)
+    if (!isReal(p.gym) || (i === 0 && activityOn(d, date).gym)) continue
+    const text = p.gym
+    const key = Object.keys(d.gym.nextTargets).find((k) => k !== 'updated' && text.toLowerCase().includes(k.toLowerCase()))
+    return {
+      date, name: cleanName(text), aside: text.match(/\((.*?)\)/)?.[1] ?? null,
+      targets: key ? (d.gym.nextTargets[key] as NextTarget[]) : [],
+    }
+  }
+  return null
+}
+
+/** Splits "75-80 kg, aim 8-10, only if..." into the load and the rest, for a scannable layout. */
+export function splitTarget(next: string): { load: string | null; rest: string } {
+  const tidy = (s: string) => s.replace(/(\d)-(\d)/g, '$1\u2013$2').replace(/(\d)\s?x\s?(\d)/g, '$1 \u00d7 $2').replace(/(^|\s)x\s?(\d)/g, '$1\u00d7 $2').replace(/\s*->\s*/g, ', then ')
+  const m = next.match(/^([\d.]+(?:-[\d.]+)?) kg\b( a side)?[\s,]*(.*)$/s)
+  if (!m) return { load: null, rest: tidy(next) }
+  const rest = tidy(m[3]).trim()
+  return { load: `${tidy(m[1])} kg${m[2] ?? ''}`, rest: rest.charAt(0).toUpperCase() + rest.slice(1) }
+}
+
+// ---------- swim ----------
+
+/**
+ * Race-equivalent time for a test. Some tests are timed without the reaction; the note then carries
+ * an estimate such as "~26.4 with reaction added". Targets are race times, so compare against this.
+ */
+export function raceTime(t: { sec: number; note?: string }): { sec: number; adjusted: boolean } {
+  const m = t.note?.match(/(\d+(?:\.\d+)?)\s+with reaction/i)
+  return m ? { sec: Number(m[1]), adjusted: true } : { sec: t.sec, adjusted: false }
+}
+
+export function eventState(d: AppData, event: SwimEvent) {
+  const tests = d.swim.tests.filter((t) => t.event === event.event).sort((a, b) => a.date.localeCompare(b.date))
+  const best = tests.length ? tests.reduce((a, b) => (b.sec < a.sec ? b : a)) : null
+  const race = best ? raceTime(best) : null
+  return { tests, best, race, gap: race ? round(race.sec - event.target[1], 2) : null }
 }
 
 // ---------- body ----------
