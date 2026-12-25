@@ -1,0 +1,8 @@
+{
+  "name": "comeback-tracker-tools",
+  "private": true,
+  "description": "Local-only helpers: phone screenshots of every tab, and PNG icon rendering. Uses the installed Edge, no browser download.",
+  "dependencies": {
+    "playwright-core": "^1.58.0"
+  }
+}
