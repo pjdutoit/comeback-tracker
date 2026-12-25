@@ -18,49 +18,63 @@ export function slide(el: HTMLElement, axis: 'x' | 'y', to: number, ms: number, 
   if (onDone) a.onfinish = onDone
 }
 
-/** Swipe left/right between days. The page follows the finger and can be caught mid-flight. */
-export function useDaySwipe(ref: RefObject<HTMLElement | null>, step: (n: 1 | -1) => void, can: (n: 1 | -1) => boolean) {
-  const cb = useRef({ step, can })
-  cb.current = { step, can }
+/** Things that need sideways movement themselves (sliders, charts, the day strip) opt out with data-nodrag. */
+const busyTarget = (e: TouchEvent) => !!(e.target as Element).closest?.('[data-nodrag], input, select, textarea')
+
+type Dir = 1 | -1
+export type Pager = {
+  can: (d: Dir) => boolean
+  /** show the neighbour beside the current page, or null to take it away */
+  peek: (d: Dir | null) => void
+  /** the neighbour is now fully in view: make it the current page */
+  settle: (d: Dir) => void
+}
+
+/** Swipe between pages. Both pages follow the finger, and the movement can be caught halfway. */
+export function usePager(ref: RefObject<HTMLElement | null>, pager: Pager, on: boolean) {
+  const cb = useRef(pager)
+  cb.current = pager
   useEffect(() => {
     const el = ref.current
-    if (!el) return
-    let x0 = 0, y0 = 0, base = 0, dx = 0, lastX = 0, lastT = 0, v = 0
+    if (!el || !on) return
+    let x0 = 0, y0 = 0, base = 0, pos = 0, lastX = 0, lastT = 0, v = 0
     let mode: 'idle' | 'maybe' | 'drag' = 'idle'
+    let shown: Dir | null = null
     const start = (e: TouchEvent) => {
       const t = e.touches[0]
       // the left edge belongs to iOS's own back swipe
-      if (e.touches.length > 1 || t.clientX < 28) { mode = 'idle'; return }
-      x0 = lastX = t.clientX; y0 = t.clientY; lastT = e.timeStamp; v = 0; dx = 0; mode = 'maybe'
+      if (e.touches.length > 1 || t.clientX < 28 || busyTarget(e)) { mode = 'idle'; return }
+      x0 = lastX = t.clientX; y0 = t.clientY; lastT = e.timeStamp; v = 0; mode = 'maybe'
     }
     const move = (e: TouchEvent) => {
       if (mode === 'idle') return
       const t = e.touches[0]
-      dx = t.clientX - x0
       if (mode === 'maybe') {
-        const dy = Math.abs(t.clientY - y0)
-        if (dy > 10 && dy > Math.abs(dx)) { mode = 'idle'; return }
-        if (Math.abs(dx) < 10) return
+        const dx = Math.abs(t.clientX - x0), dy = Math.abs(t.clientY - y0)
+        if (dy > 10 && dy > dx * 0.7) { mode = 'idle'; return }
+        if (dx < 12) return
         mode = 'drag'
+        x0 = t.clientX
         base = grab(el, 'x')
+        if (!base) shown = null
       }
       if (e.cancelable) e.preventDefault()
       v = (t.clientX - lastX) / Math.max(1, e.timeStamp - lastT)
       lastX = t.clientX; lastT = e.timeStamp
-      const pos = base + dx
-      el.style.transform = `translateX(${cb.current.can(pos < 0 ? 1 : -1) ? pos : pos * 0.25}px)`
+      pos = base + t.clientX - x0
+      const dir: Dir = pos < 0 ? 1 : -1
+      const ok = cb.current.can(dir)
+      if (ok && shown !== dir) { shown = dir; cb.current.peek(dir) }
+      el.style.transform = `translateX(${ok ? pos : pos * 0.25}px)`
     }
     const end = () => {
       if (mode !== 'drag') return
       mode = 'idle'
-      const dir = dx < 0 ? 1 : -1
-      const far = Math.abs(dx) > 90 || (Math.abs(v) > 0.4 && Math.sign(v) === Math.sign(dx))
-      if (!far || !cb.current.can(dir)) return slide(el, 'x', 0, 320)
-      const w = el.clientWidth
-      slide(el, 'x', -dir * w, 160, () => {
-        cb.current.step(dir)
-        slide(el, 'x', 0, 280, undefined, dir * w * 0.5)
-      })
+      const dir: Dir = pos < 0 ? 1 : -1
+      const fling = Math.abs(v) > 0.35
+      const go = cb.current.can(dir) && (fling ? Math.sign(v) === Math.sign(pos) : Math.abs(pos) > el.clientWidth * 0.4)
+      if (go) slide(el, 'x', -dir * el.clientWidth, 280, () => { shown = null; cb.current.settle(dir); el.style.transform = '' })
+      else slide(el, 'x', 0, 320, () => { shown = null; cb.current.peek(null) })
     }
     el.addEventListener('touchstart', start, { passive: true })
     el.addEventListener('touchmove', move, { passive: false })
@@ -72,7 +86,7 @@ export function useDaySwipe(ref: RefObject<HTMLElement | null>, step: (n: 1 | -1
       el.removeEventListener('touchend', end)
       el.removeEventListener('touchcancel', end)
     }
-  }, [ref])
+  }, [ref, on])
 }
 
 /** Pull a sheet down to dismiss it, from its header or whenever its content is scrolled to the top. */
@@ -82,12 +96,14 @@ export function useSheetDrag(panel: RefObject<HTMLElement | null>, body: RefObje
   useEffect(() => {
     const el = panel.current
     if (!el) return
-    let y0 = 0, base = 0, dy = 0, lastY = 0, lastT = 0, v = 0, drag = false, header = false
+    let y0 = 0, base = 0, dy = 0, lastY = 0, lastT = 0, v = 0, drag = false, header = false, off = false
     const start = (e: TouchEvent) => {
+      off = !!(e.target as Element).closest?.('[data-nodrag]')
       y0 = lastY = e.touches[0].clientY; lastT = e.timeStamp; dy = 0; v = 0; drag = false
       header = !body.current?.contains(e.target as Node)
     }
     const move = (e: TouchEvent) => {
+      if (off) return
       const y = e.touches[0].clientY
       dy = y - y0
       if (!drag) {

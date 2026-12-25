@@ -1,4 +1,5 @@
 import type { AppData } from './types'
+import { DISTANCES } from './running'
 import {
   addDays, dayStatus, daysBetween, eventState, fmtDate, fmtInt, fmtSwim, fmtTime, isTimed, lastNDays, liftHistory, planFor, repHistory, round, setCount,
   targetFor, totals, weightTrend,
@@ -143,6 +144,16 @@ export function bests(d: AppData): Best[] {
       out.push({ id: `run:${r.date}`, date: r.date, title: 'Longest run', value: `${r.km} km`, was: `${far.km} km`, rank: 10 })
       far = r
     }
+  for (const { m, name } of DISTANCES) {
+    if (m < 1000) continue
+    let top: number | null = null
+    for (const r of runs) {
+      const sec = r.strava?.efforts?.[m]
+      if (!sec) continue
+      if (top && sec < top) out.push({ id: `effort:${m}:${r.date}`, date: r.date, title: `Fastest ${name}`, value: fmtTime(sec), was: fmtTime(top), rank: 15 })
+      top = Math.min(top ?? Infinity, sec)
+    }
+  }
   const swum: Record<string, number> = {}
   for (const t of [...d.swim.tests].sort((a, b) => a.date.localeCompare(b.date))) {
     const prev = swum[t.event]
@@ -179,7 +190,8 @@ export function recap(d: AppData, monday: string, now: string) {
     return {
       swims: swimDays, swimKm: round(swim.reduce((n, s) => n + s.km, 0), 1),
       gyms: gym.length, sets: gym.reduce((n, s) => n + s.exercises.reduce((k, e) => k + setCount(e), 0), 0),
-      runs: run.length, runKm: round(run.reduce((n, r) => n + r.km, 0), 1),
+      runs: run.length, runKm: round(run.reduce((n, r) => n + r.km, 0), 1), runSec: run.reduce((n, r) => n + r.timeSec, 0),
+      efforts: [...gym, ...run, ...swim].flatMap((x) => (x.effort ? [x.effort] : [])),
     }
   }
   const sunday = addDays(monday, 6)

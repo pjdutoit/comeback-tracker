@@ -1,9 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AppData } from '../lib/types'
-import { addDays, dayName, dayTitle, daysBetween, fmtDate, fmtInt, lastNDays, mondayOf, planFor, sessionsOn, targetFor, today, totals } from '../lib/calc'
+import { activityOn, addDays, dayName, dayTitle, daysBetween, firstDay, fmtDate, fmtInt, lastNDays, mondayOf, planFor, sessionsOn, targetFor, today, totals } from '../lib/calc'
 import { foodInsight } from '../lib/insights'
-import { useDaySwipe } from '../lib/gestures'
 import type { PhotoName } from '../lib/photos'
 import { BigNumber, Hero, Note, Quiet, Rope, Row, Section } from '../components/ui'
 import type { SheetId } from '../App'
@@ -12,10 +10,6 @@ const PHOTO: Record<string, PhotoName> = { swim: 'swimmer', gym: 'bar', run: 'ro
 
 export default function Today({ d, date, setDate, openSheet }: { d: AppData; date: string; setDate: (s: string) => void; openSheet: (s: SheetId) => void }) {
   const now = today()
-  const page = useRef<HTMLDivElement>(null)
-  // back as far as the food history goes, and a week ahead to see what's coming
-  const can = (n: 1 | -1) => { const gap = daysBetween(now, addDays(date, n)); return gap <= 6 && gap >= -59 }
-  useDaySwipe(page, (n) => flushSync(() => setDate(addDays(date, n))), can)
 
   const sessions = sessionsOn(d, date)
   const plan = planFor(d, date)
@@ -33,22 +27,20 @@ export default function Today({ d, date, setDate, openSheet }: { d: AppData; dat
   const recapWeek = date !== now ? null : wd === 0 ? mondayOf(now) : wd === 1 ? addDays(now, -7) : null
 
   return (
-    <div className="overflow-x-clip">
-      <div ref={page}>
+    <>
         <Hero
           photo={lead ? PHOTO[lead.kind] : 'pool'} title={dayTitle(sessions, date, now)}
           eyebrow={
             <div className="flex items-center justify-between">
               <span>{date === now ? fmtDate(date, { weekday: 'long', day: 'numeric', month: 'long' }) : dayName(date, now)}</span>
-              <span className="-mr-3 flex">
-                <Step to={-1} on={can(-1)} go={() => setDate(addDays(date, -1))} />
-                <Step to={1} on={can(1)} go={() => setDate(addDays(date, 1))} />
-              </span>
+              {date !== now && <button onClick={() => setDate(now)} className="-my-2 min-h-11 px-1 font-semibold text-yellow">Back to today</button>}
             </div>
           }
         >{sub}</Hero>
 
-        <div className="px-6 pt-1">
+        <Days d={d} date={date} now={now} pick={setDate} />
+
+        <div className="px-6 pt-5">
           {recapWeek && (
             <button onClick={() => openSheet(`recap:${recapWeek}`)} className="mb-6 flex min-h-14 w-full items-center justify-between rounded-2xl bg-white px-5 text-left font-bold text-deep active:opacity-80">
               {wd === 0 ? 'Your week so far' : "Last week's recap"}<span className="font-medium">Open</span>
@@ -59,7 +51,7 @@ export default function Today({ d, date, setDate, openSheet }: { d: AppData; dat
 
           {(sessions.length > 1 || (only && !only.done)) && (
             <Section title={date < now ? 'Training' : 'Sessions'}>
-              {sessions.map((s) => <Row key={s.kind} title={s.name} sub={s.detail === s.name ? null : s.detail} right={s.done ? <Tick /> : date < now ? <span className="text-sm text-tile">Not logged</span> : null} />)}
+              {sessions.map((s) => <Row key={s.kind} title={s.name} sub={s.detail === s.name ? null : s.detail} right={s.done ? <Tick /> : date <= now && date >= addDays(now, -1) ? <button onClick={() => openSheet(`log:${s.kind}:${date}`)} className="min-h-11 rounded-xl bg-float px-5 font-bold active:opacity-80">Log</button> : date < now ? <span className="text-sm text-tile">Not logged</span> : null} />)}
             </Section>
           )}
 
@@ -86,8 +78,7 @@ export default function Today({ d, date, setDate, openSheet }: { d: AppData; dat
 
           <Week d={d} now={now} date={date} pick={setDate} />
         </div>
-      </div>
-    </div>
+    </>
   )
 }
 
@@ -161,11 +152,33 @@ function Week({ d, now, date, pick }: { d: AppData; now: string; date: string; p
   )
 }
 
-const Step = ({ to, on, go }: { to: 1 | -1; on: boolean; go: () => void }) => (
-  <button onClick={go} disabled={!on} aria-label={to < 0 ? 'Previous day' : 'Next day'} className="grid size-11 place-items-center disabled:opacity-30">
-    <svg viewBox="0 0 20 20" className="size-5" aria-hidden><path d={to < 0 ? 'M12.500 4l-6 6 6 6' : 'M7.500 4l6 6-6 6'} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
-  </button>
-)
+/** Every day one tap away: slide the strip, tap a day. The dot means you trained. */
+function Days({ d, date, now, pick }: { d: AppData; date: string; now: string; pick: (s: string) => void }) {
+  const strip = useRef<HTMLDivElement>(null)
+  const moved = useRef(false)
+  const back = Math.min(42, Math.max(3, daysBetween(firstDay(d), now)))
+  useLayoutEffect(() => {
+    const el = strip.current!, chip = el.querySelector<HTMLElement>('[aria-current=date]')
+    if (chip) el.scrollTo({ left: chip.offsetLeft - (el.clientWidth - chip.offsetWidth) / 2, behavior: moved.current ? 'smooth' : 'instant' })
+    moved.current = true
+  }, [date])
+  return (
+    <div ref={strip} data-nodrag className="days">
+      {Array.from({ length: back + 7 }, (_, i) => addDays(now, i - back)).map((x) => {
+        const a = activityOn(d, x)
+        const on = x === date
+        return (
+          <button key={x} onClick={() => pick(x)} aria-current={on ? 'date' : undefined} aria-label={fmtDate(x, { weekday: 'long', day: 'numeric', month: 'long' })}
+            className={`day ${on ? 'bg-white text-deep' : x === now ? 'text-yellow' : x > now ? 'text-tile' : 'text-white'}`}>
+            <span className={`text-[13px] ${on ? 'font-semibold' : ''}`}>{x === now ? 'Today' : fmtDate(x, { weekday: 'short' })}</span>
+            <span className="text-[21px] leading-6 font-bold tabular-nums">{Number(x.slice(8))}</span>
+            <i className={`size-1.5 rounded-full ${a.swim || a.gym || a.run ? 'bg-current' : ''}`} />
+          </button>
+        )
+      })}
+    </div>
+  )
+}
 
 export const Tick = () => (
   <svg viewBox="0 0 24 24" className="size-7" role="img" aria-label="Done"><circle cx="12" cy="12" r="11" fill="#f4f8f6" /><path d="M7 12.500l3.500 3.500L17 9" fill="none" stroke="#06222e" strokeWidth="2.600" strokeLinecap="round" strokeLinejoin="round" /></svg>

@@ -32,7 +32,7 @@ export default function Setup({ onDone }: { onDone: (d: AppData) => void }) {
       <div className="mb-8"><Rope value={0.8} max={1} n={16} end={4} label="Comeback" /></div>
       <h1 className="title">Comeback</h1>
       <p className="mt-3 text-foam">
-        A private tracker. Connect it to your data repo with a read-only GitHub key. The key stays on this device.
+        A private tracker. Connect it to your data repo with a GitHub key. The key stays on this device.
       </p>
 
       <form onSubmit={connect} className="mt-8 space-y-4">
@@ -41,7 +41,7 @@ export default function Setup({ onDone }: { onDone: (d: AppData) => void }) {
           <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/repo" autoCapitalize="off" autoCorrect="off" spellCheck={false} className={field} />
         </label>
         <label className="block">
-          <span className="font-semibold">Read-only key</span>
+          <span className="font-semibold">GitHub key</span>
           <input value={token} onChange={(e) => setToken(e.target.value)} type="password" placeholder="github_pat_…" autoCapitalize="off" autoCorrect="off" spellCheck={false} className={field} />
         </label>
         {err && <div role="alert" className="rounded-2xl bg-red px-4 py-3 font-medium text-deep">{err}</div>}
@@ -55,7 +55,7 @@ export default function Setup({ onDone }: { onDone: (d: AppData) => void }) {
         <ol className="mt-1 list-decimal space-y-1.5 pl-5">
           <li>On GitHub, open Settings, Developer settings, Fine-grained tokens, then Generate new token.</li>
           <li>Under Repository access, choose <b>Only select repositories</b> and pick your data repo.</li>
-          <li>Under Repository permissions, set <b>Contents</b> to <b>Read-only</b>. Nothing else.</li>
+          <li>Under Repository permissions, set <b>Contents</b> to <b>Read and write</b> to log from the app, or Read-only to just look. Nothing else.</li>
           <li>Set an expiry, generate it, and paste it here.</li>
         </ol>
       </details>

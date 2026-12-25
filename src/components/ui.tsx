@@ -124,13 +124,13 @@ export function Row({ title, sub, right, children }: { title: ReactNode; sub?: R
 
 export function Button({ children, onClick, tone = 'plain', disabled }: { children: ReactNode; onClick?: () => void; tone?: 'plain' | 'main' | 'danger'; disabled?: boolean }) {
   const look = { plain: 'bg-float text-white', main: 'bg-white text-deep', danger: 'bg-red text-deep' }[tone]
-  return <button onClick={onClick} disabled={disabled} className={`min-h-12 w-full rounded-2xl px-5 font-bold active:opacity-80 disabled:opacity-50 ${look}`}>{children}</button>
+  return <button onClick={onClick} disabled={disabled} className={`min-h-12 w-full rounded-2xl px-3 font-bold active:opacity-80 disabled:opacity-50 ${look}`}>{children}</button>
 }
 
 // ---------- charts ----------
 
 /** Points over time. Drag or tap to read any point; the latest is read out by default. */
-export function Plot({ points, read, line, band, invert, base, high, height = 130 }: {
+export function Plot({ points, read, line, band, invert, base, high, area, height = 130 }: {
   points: { x: number; y: number }[]
   read: (i: number) => ReactNode
   line?: { x: number; y: number }[]
@@ -138,13 +138,16 @@ export function Plot({ points, read, line, band, invert, base, high, height = 13
   invert?: boolean
   base?: { y: number; label: string }
   high?: (i: number) => boolean
+  /** join the points and fill down to zero, for totals like weekly distance */
+  area?: boolean
   height?: number
 }) {
   const [sel, setSel] = useState<number | null>(null)
   if (!points.length) return null
   const cur = Math.min(sel ?? points.length - 1, points.length - 1)
   const W = 342, P = 14
-  const ys = [...points.map((p) => p.y), ...(line ?? []).map((p) => p.y), ...(band?.range ?? []), ...(base ? [base.y] : [])]
+  if (area) line = points
+  const ys = [...(area ? [0] : []), ...points.map((p) => p.y), ...(line ?? []).map((p) => p.y), ...(band?.range ?? []), ...(base ? [base.y] : [])]
   const lo = Math.min(...ys), span = Math.max(...ys) - lo || 1
   const x0 = points[0].x, dx = points[points.length - 1].x - x0 || 1
   const sx = (x: number) => (points.length === 1 ? W / 2 : P + ((x - x0) / dx) * (W - 2 * P))
@@ -155,7 +158,7 @@ export function Plot({ points, read, line, band, invert, base, high, height = 13
     setSel(points.reduce((b, p, i) => (Math.abs(sx(p.x) - x) < Math.abs(sx(points[b].x) - x) ? i : b), 0))
   }
   return (
-    <div>
+    <div data-nodrag>
       <div className="mb-1 text-[15px] text-foam" aria-live="polite">{read(cur)}</div>
       <svg viewBox={`0 0 ${W} ${height}`} className="block w-full touch-pan-y" onPointerDown={pick} onPointerMove={(e) => e.buttons && pick(e)} role="img" aria-label="Chart. Tap a point to read it above.">
         {band && (
@@ -170,6 +173,7 @@ export function Plot({ points, read, line, band, invert, base, high, height = 13
             <text x={W / 2} y={sy(base.y) + (sy(base.y) > height - 12 ? -7 : 13)} textAnchor="middle" fontSize="13" fill="#a9cbd3">{base.label}</text>
           </>
         )}
+        {area && points.length > 1 && <path d={`M${sx(points[0].x)} ${sy(0)}${points.map((p) => `L${sx(p.x)} ${sy(p.y)}`).join('')}L${sx(points[points.length - 1].x)} ${sy(0)}Z`} fill="#164a5e" />}
         <path d={`M${sx(points[cur].x)} 0V${height}`} stroke="#3b7389" />
         {line && line.length > 1 && <path d={line.map((p, i) => `${i ? 'L' : 'M'}${sx(p.x)} ${sy(p.y)}`).join('')} fill="none" stroke="#f4f8f6" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />}
         {points.map((p, i) => (

@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { AppData } from './lib/types'
 import { today } from './lib/calc'
-import { clearAll, getCached, getConfig, sync } from './lib/github'
+import { clearAll, getCached, getConfig, saveCache, sync } from './lib/github'
+import { apply, flush, getOutbox, queue, ReadOnlyKey, type Entry, type Kind } from './lib/entries'
+import { usePager } from './lib/gestures'
+import { mergeStrava } from './lib/running'
+import { cachedRuns, finishConnect, forgetStrava, getStrava, syncStrava, takeCallback } from './lib/strava'
 import { markBestsSeen, unseenBests, type Best } from './lib/insights'
 import { Sheet } from './components/ui'
 import Setup from './screens/Setup'
@@ -11,10 +15,11 @@ import Gym from './screens/Gym'
 import Swim, { EventSheet } from './screens/Swim'
 import Run from './screens/Run'
 import Body from './screens/Body'
-import { NewBest, RecapSheet, SettingsSheet } from './screens/Sheets'
+import { clearGymDraft, LogSheet, ProgramSheet, RateSheet } from './screens/Log'
+import { CodePage, NewBest, RecapSheet, SettingsSheet, StravaSheet } from './screens/Sheets'
 
 type Tab = 'today' | 'gym' | 'swim' | 'run' | 'body'
-export type SheetId = 'settings' | `recap:${string}` | `event:${string}`
+export type SheetId = 'settings' | 'strava' | `recap:${string}` | `event:${string}` | `program:${string}` | `log:${Kind}:${string}` | `rate:${Kind}:${string}`
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'today', label: 'Today', icon: 'M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M5.600 18.400 7 17M17 7l1.400-1.400' },
@@ -24,13 +29,25 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'body', label: 'Body', icon: 'M4 18 9 12l4 3 7-9' },
 ]
 
+// set when Strava has just sent the browser back here
+const callback = takeCallback()
+const ownCallback = !!callback?.code && callback.state === getStrava()?.state
+
 const savedTab = (): Tab => {
   const t = localStorage.getItem('comeback.tab')
   return TABS.find((x) => x.id === t)?.id ?? 'today'
 }
 
 export default function App() {
-  const [data, setData] = useState<AppData | null>(() => (getConfig() ? getCached() : null))
+  const [base, setBase] = useState<AppData | null>(() => (getConfig() ? getCached() : null))
+  const [box, setBox] = useState(getOutbox)
+  const [strava, setStrava] = useState(cachedRuns)
+  // what's on screen: the repo's data, plus entries still waiting to be saved, plus Strava
+  const data = useMemo(() => base && mergeStrava(box.reduce((d, e) => apply(d, e), base), strava), [base, box, strava])
+  const [live, setLive] = useState(false)
+  const [readOnly, setReadOnly] = useState(false)
+  const [peek, setPeek] = useState<{ tab: Tab; side: 1 | -1; top: number } | null>(null)
+  const track = useRef<HTMLDivElement>(null)
   const [connected, setConnected] = useState(() => !!getConfig())
   const [tab, setTab] = useState<Tab>(savedTab)
   const [date, setDate] = useDay()
@@ -42,18 +59,37 @@ export default function App() {
   const scrolls = useRef<Partial<Record<Tab, number>>>({})
   const busy = useRef(false)
 
+  /** Sends what's waiting, and keeps showing it while GitHub catches up. */
+  const send = useCallback(async (cfg: NonNullable<ReturnType<typeof getConfig>>) => {
+    try {
+      const saved = await flush(cfg)
+      setReadOnly(false)
+      return saved
+    } catch (e) {
+      if (e instanceof ReadOnlyKey) setReadOnly(true)
+      throw e
+    }
+  }, [])
+
   const refresh = useCallback(async () => {
     const cfg = getConfig()
     if (!cfg || busy.current) return
     busy.current = true
     setSyncing(true)
     try {
-      const fresh = await sync(cfg)
-      setData(fresh)
+      const saved = await send(cfg).catch(() => [] as Entry[])
+      const fresh = saved.reduce((d, e) => apply(d, e), await sync(cfg))
+      setBase(fresh)
+      setBox(getOutbox())
       setErr(null)
-      const news = unseenBests(fresh, today())
-      markBestsSeen(fresh)
-      if (news.length) setBest(news)
+      try {
+        if (ownCallback && getStrava()?.state) await finishConnect(callback!.code!)
+        setStrava(await syncStrava())
+      } catch (e) {
+        setStrava(cachedRuns())
+        setErr(e instanceof TypeError ? "Couldn't reach Strava." : (e as Error).message)
+      }
+      setLive(true)
     } catch (e) {
       // fetch throws a TypeError when it can't connect at all
       setErr(!navigator.onLine ? "You're offline." : e instanceof TypeError ? "Couldn't reach GitHub." : (e as Error).message)
@@ -61,7 +97,34 @@ export default function App() {
       busy.current = false
       setSyncing(false)
     }
-  }, [])
+  }, [send])
+
+  /** Saves something logged in the app. Returns a message when it could only be kept on the phone. */
+  const save = async (e: Entry): Promise<string | null> => {
+    queue(e)
+    setBox(getOutbox())
+    if (e.kind === 'gym') clearGymDraft(e.date)
+    const cfg = getConfig()
+    if (!cfg) return null
+    try {
+      const saved = await send(cfg)
+      setBase((b) => { const n = b && saved.reduce((d, x) => apply(d, x), b); if (n) saveCache(n); return n })
+      setBox(getOutbox())
+      return null
+    } catch (x) {
+      return x instanceof ReadOnlyKey
+        ? 'Your key can read but not save yet. Open Settings to see how to change that. This entry goes through as soon as you have.'
+        : 'There was no connection, so it will be sent the next time you open the app with signal.'
+    }
+  }
+
+  // a new best plays once, whether it came from a sync, from Strava or from logging it here
+  useEffect(() => {
+    if (!data || !live) return
+    const news = unseenBests(data, today())
+    markBestsSeen(data)
+    if (news.length) setBest(news)
+  }, [data, live])
 
   // sync on open and whenever the app comes back to the foreground
   useEffect(() => {
@@ -88,7 +151,8 @@ export default function App() {
     window.addEventListener('popstate', pop)
     return () => window.removeEventListener('popstate', pop)
   }, [])
-  const openSheet = (id: SheetId) => { history.pushState({ sheet: id }, ''); setSheet({ id, open: true, instant: false }) }
+  // going from one sheet to another replaces it, so one back swipe always closes
+  const openSheet = (id: SheetId) => { history[history.state?.sheet ? 'replaceState' : 'pushState']({ sheet: id }, ''); setSheet({ id, open: true, instant: false }) }
   const closeSheet = () => { if (history.state?.sheet) history.back() }
 
   // each tab keeps its own scroll position
@@ -99,17 +163,36 @@ export default function App() {
   const go = (next: Tab, then?: () => void) => {
     if (next === tab) return window.scrollTo({ top: 0, behavior: 'smooth' })
     scrolls.current[tab] = window.scrollY
-    const update = () => flushSync(() => { setTab(next); then?.() })
+    // a tap wins over a swipe that is still moving
+    const el = track.current
+    if (el) { el.getAnimations().forEach((a) => a.cancel()); el.style.transform = '' }
+    const update = () => flushSync(() => { setPeek(null); setTab(next); then?.() })
     // a second tap starts a new transition, which ends the running one straight away
     if (document.startViewTransition) document.startViewTransition(update).finished.catch(() => {})
     else update()
   }
+  const neighbour = (n: 1 | -1) => TABS[TABS.findIndex((x) => x.id === tab) + n]?.id
+  usePager(track, {
+    can: (n) => !!neighbour(n),
+    peek: (n) => flushSync(() => { const t = n && neighbour(n); setPeek(t ? { tab: t, side: n!, top: window.scrollY - (scrolls.current[t] ?? 0) } : null) }),
+    settle: (n) => { const t = neighbour(n); scrolls.current[tab] = window.scrollY; if (t) flushSync(() => { setPeek(null); setTab(t) }) },
+  }, !!data && connected)
+
   const openDay = (x: string) => { scrolls.current.today = 0; go('today', () => setDate(x)) }
 
-  if (!connected) return <Setup onDone={(d) => { setData(d); markBestsSeen(d); setConnected(true) }} />
+  if (callback && !ownCallback) return <CodePage code={callback.code} />
+  if (!connected) return <Setup onDone={(d) => { setBase(d); markBestsSeen(d); setConnected(true) }} />
 
   const id = sheet?.id
-  const arg = id?.split(':')[1] ?? ''
+  const [what, arg = '', when = ''] = id?.split(':') ?? []
+  const page = (t: Tab, d: AppData) => ({
+    today: () => <Today d={d} date={date} setDate={setDate} openSheet={openSheet} />,
+    gym: () => <Gym d={d} openSheet={openSheet} />,
+    swim: () => <Swim d={d} openSheet={openSheet} />,
+    run: () => <Run d={d} openSheet={openSheet} />,
+    body: () => <Body d={d} openSheet={openSheet} openDay={openDay} />,
+  })[t]()
+  const sheetTitle = { settings: 'Settings', strava: 'Strava', recap: 'Weekly recap', event: arg, program: 'Swim program', log: arg === 'gym' ? 'Log a session' : `Log a ${arg}`, rate: 'Rate the effort' }[what ?? ''] ?? ''
   return (
     <div className="mx-auto min-h-dvh max-w-[520px] pb-32">
       <div className={`statusbar ${scrolled ? 'on' : ''}`} />
@@ -123,12 +206,17 @@ export default function App() {
       </div>
 
       {data ? (
-        <main>
-          {tab === 'today' && <Today d={data} date={date} setDate={setDate} openSheet={openSheet} />}
-          {tab === 'gym' && <Gym d={data} />}
-          {tab === 'swim' && <Swim d={data} openSheet={openSheet} />}
-          {tab === 'run' && <Run d={data} />}
-          {tab === 'body' && <Body d={data} openSheet={openSheet} openDay={openDay} />}
+        <main className="overflow-x-clip">
+          <div ref={track} className="relative">
+            {TABS.filter((x) => x.id === tab || x.id === peek?.tab).map((x) => {
+              const here = x.id === tab
+              return (
+                <div key={x.id} inert={!here} className={here ? '' : 'absolute w-full'} style={here ? undefined : { left: `${peek!.side * 100}%`, top: peek!.top }}>
+                  {page(x.id, data)}
+                </div>
+              )
+            })}
+          </div>
           {err && <p role="status" className="mx-6 mt-8 text-[15px] text-foam">{err} Showing what was synced last.</p>}
         </main>
       ) : <Loading err={syncing ? null : err} retry={refresh} />}
@@ -148,13 +236,18 @@ export default function App() {
       </nav>
 
       {data && (
-        <Sheet open={!!sheet?.open} instant={!!sheet?.instant} onClose={closeSheet} title={id === 'settings' ? 'Settings' : id?.startsWith('recap') ? 'Weekly recap' : arg}>
-          {id === 'settings' && <SettingsSheet key={String(sheet?.open)} syncedAt={data.syncedAt} syncing={syncing} err={err} onSync={refresh} onDisconnect={() => { clearAll(); location.reload() }} />}
-          {id?.startsWith('recap') && <RecapSheet key={id} d={data} start={arg} />}
-          {id?.startsWith('event') && <EventSheet d={data} name={arg} />}
+        <Sheet open={!!sheet?.open} instant={!!sheet?.instant} onClose={closeSheet} title={sheetTitle}>
+          {id === 'settings' && <SettingsSheet key={String(sheet?.open)} syncedAt={data.syncedAt} syncing={syncing} err={err} waiting={box.length} readOnly={readOnly} onSync={refresh} onStrava={() => openSheet('strava')} onDisconnect={() => { clearAll(); forgetStrava(); location.reload() }} />}
+          {id === 'strava' && <StravaSheet onDone={() => { setStrava(cachedRuns()); refresh() }} close={closeSheet} />}
+          {what === 'program' && <ProgramSheet key={id} d={data} start={arg} openSheet={openSheet} />}
+          {what === 'log' && <LogSheet key={`${id}${sheet?.open}`} d={data} kind={arg as Kind} date={when} save={save} close={closeSheet} />}
+          {what === 'rate' && <RateSheet key={`${id}${sheet?.open}`} d={data} kind={arg as Kind} date={when} save={save} close={closeSheet} openSheet={openSheet} />}
+          {what === 'recap' && <RecapSheet key={id} d={data} start={arg} />}
+          {what === 'event' && <EventSheet d={data} name={arg} />}
         </Sheet>
       )}
-      {best.length > 0 && <NewBest list={best} onClose={() => setBest([])} />}
+      {/* waits for an open sheet to close, so it never covers a message */}
+      {best.length > 0 && !sheet?.open && <NewBest list={best} onClose={() => setBest([])} />}
     </div>
   )
 }

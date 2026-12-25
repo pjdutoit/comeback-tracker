@@ -53,6 +53,12 @@ export function dayName(date: string, now: string): string {
   return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : fmtDate(date, { weekday: 'long', day: 'numeric', month: 'long' })
 }
 
+/** "52 min" or "1 h 05" */
+export function fmtDur(sec: number): string {
+  const m = Math.round(sec / 60)
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`
+}
+
 /** Whole number with a thin gap for thousands. */
 export const fmtInt = (n: number) => Math.round(n).toLocaleString('en-ZA')
 
