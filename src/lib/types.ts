@@ -14,8 +14,6 @@ export type Meal = {
 export type FoodDay = {
   date: string
   meals: Meal[]
-  water?: number
-  creatine?: boolean
   note?: string
 }
 
@@ -25,7 +23,6 @@ export type Targets = {
   rules: { from: string; to: string; hard: number; other: number }[]
   protein: number
   fat: number
-  water: number
   overrides: Record<string, { kcal: number; note?: string }>
 }
 

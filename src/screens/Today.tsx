@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AppData } from '../lib/types'
 import { activityOn, addDays, fmtDate, lastNDays, planFor, targetFor, today, totals } from '../lib/calc'
 import { Bar, Card, Empty, Pill, Ring } from '../components/ui'
@@ -9,13 +9,14 @@ export default function Today({ d }: { d: AppData }) {
   const now = today()
   const [date, setDate] = useState(now)
   const isToday = date === now
+  // app left open past midnight: jump to the new day
+  useEffect(() => setDate(now), [now])
   const day = d.food[date]
   const t = targetFor(d.targets, date)
   const sum = totals(day)
   const left = t ? t.kcal - sum.kcal : 0
   const plan = planFor(d, date)
   const act = activityOn(d, date)
-  const waterGoal = d.targets.water || 8
 
   return (
     <div className="space-y-3 px-4">
@@ -64,24 +65,6 @@ export default function Today({ d }: { d: AppData }) {
           <PlanTile icon="🏃" label="Run" text={plan.run} done={act.run} color="#ffb020" />
         </div>
         {plan.note && <div className="mt-2 text-xs text-mute">{plan.note}</div>}
-      </Card>
-
-      {/* water + creatine */}
-      <Card delay={100} className="flex items-center justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <div className="label mb-2">Water <span className="text-soft">{day?.water ?? 0}/{waterGoal}</span></div>
-          <div className="flex gap-1.5">
-            {Array.from({ length: waterGoal }, (_, i) => (
-              <Glass key={i} full={i < (day?.water ?? 0)} />
-            ))}
-          </div>
-        </div>
-        <div className="text-center">
-          <div className="label mb-2">Creatine</div>
-          <div className={`grid size-9 place-items-center rounded-full text-lg font-bold ${day?.creatine ? 'bg-fuel text-ink' : 'bg-panel-2 text-mute'}`}>
-            {day?.creatine ? '✓' : '·'}
-          </div>
-        </div>
       </Card>
 
       {/* meals */}
@@ -157,14 +140,6 @@ function PlanTile({ icon, label, text, done, color }: { icon: string; label: str
   )
 }
 
-function Glass({ full }: { full: boolean }) {
-  return (
-    <svg width="20" height="26" viewBox="0 0 20 26">
-      <path d="M2 2 L18 2 L16 24 L4 24 Z" fill={full ? '#22d3ee' : 'none'} fillOpacity={full ? 0.85 : 0} stroke={full ? '#22d3ee' : '#2b303c'} strokeWidth="1.6" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
 function WeekStrip({ d, end, selected, onPick }: { d: AppData; end: string; selected: string; onPick: (s: string) => void }) {
   const days = lastNDays(end, 7)
   return (
@@ -176,8 +151,8 @@ function WeekStrip({ d, end, selected, onPick }: { d: AppData; end: string; sele
           const k = totals(d.food[date]).kcal
           const logged = (d.food[date]?.meals.length ?? 0) > 0
           const p = t && logged ? k / t.kcal : 0
-          const status = !logged ? 'none' : p > 1.08 ? 'over' : p < 0.85 ? 'under' : 'hit'
-          const col = { none: '#232733', over: '#ff4d4d', under: '#fbbf24', hit: '#c6f432' }[status]
+          const status = !logged ? 'none' : p > 1.08 ? 'over' : p < 0.85 ? (date === end ? 'open' : 'under') : 'hit' // today is still open
+          const col = { none: '#232733', open: '#7b8294', over: '#ff4d4d', under: '#fbbf24', hit: '#c6f432' }[status]
           const a = activityOn(d, date)
           return (
             <button key={date} onClick={() => onPick(date)} className={`flex flex-col items-center gap-1.5 rounded-xl py-2 ${selected === date ? 'bg-panel-2' : ''}`}>

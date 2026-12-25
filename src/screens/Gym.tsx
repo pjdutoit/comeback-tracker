@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { AppData, NextTarget } from '../lib/types'
 import {
-  MUSCLE_LABEL, MUSCLES, addDays, activityOn, exercisesFor, fmtDate, liftHistory, muscleVolume, planFor, repHistory, round, setCount, today,
+  MUSCLE_LABEL, MUSCLES, addDays, activityOn, exercisesFor, fmtDate, isTimed, liftHistory, muscleVolume, planFor, repHistory, round, setCount, today,
 } from '../lib/calc'
 import Anatomy from '../components/Anatomy'
 import { Bar, Card, Empty, Pill, Stat } from '../components/ui'
@@ -33,7 +33,7 @@ export default function Gym({ d }: { d: AppData }) {
   const liftCards = Object.entries(lifts).filter(([, p]) => p.length > 1).sort(byRecent)
   const singles = [
     ...Object.entries(lifts).filter(([, p]) => p.length === 1).map(([n, p]) => ({ n, date: p[0].date, txt: `${p[0].kg} kg × ${p[0].reps}` })),
-    ...Object.entries(reps).map(([n, p]) => ({ n, date: p[p.length - 1].date, txt: `${p[p.length - 1].reps} reps` })),
+    ...Object.entries(reps).map(([n, p]) => ({ n, date: p[p.length - 1].date, txt: `${p[p.length - 1].reps} ${isTimed(n) ? 's' : 'reps'}` })),
   ].sort((a, b) => b.date.localeCompare(a.date))
 
   return (
@@ -158,7 +158,7 @@ export default function Gym({ d }: { d: AppData }) {
                 {s.exercises.map((e) => (
                   <li key={e.name} className="flex justify-between gap-2">
                     <span className="text-soft">{e.name}</span>
-                    <span className="text-right text-mute">{fmtSets(e.sets)}</span>
+                    <span className="text-right text-mute">{fmtSets(e.sets, isTimed(e.name))}</span>
                   </li>
                 ))}
               </ul>
@@ -203,10 +203,10 @@ function Spark({ values }: { values: number[] }) {
   )
 }
 
-function fmtSets(sets: AppData['gym']['sessions'][0]['exercises'][0]['sets']) {
+function fmtSets(sets: AppData['gym']['sessions'][0]['exercises'][0]['sets'], timed = false) {
   if (!sets.length) return 'done'
   return sets
-    .map((s) => `${s.x ? `${s.x}×` : ''}${s.kg != null ? `${s.kg}kg×` : ''}${s.reps}${s.repsMax ? `-${s.repsMax}` : ''}`)
+    .map((s) => `${s.x ? `${s.x}×` : ''}${s.kg != null ? `${s.kg}kg×` : ''}${s.reps}${s.repsMax ? `-${s.repsMax}` : ''}${timed ? ' s' : ''}`)
     .join(', ')
 }
 

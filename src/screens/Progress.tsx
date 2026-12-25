@@ -25,7 +25,8 @@ export default function Progress({ d }: { d: AppData }) {
     const s = totals(f)
     return { date, t, s, logged: (f?.meals.length ?? 0) > 0 }
   })
-  const logged = nut.filter((n) => n.logged)
+  // today is still being logged, so it stays out of the averages
+  const logged = nut.filter((n) => n.logged && n.date < now)
   const avgK = logged.length ? Math.round(logged.reduce((a, n) => a + n.s.kcal, 0) / logged.length) : null
   const avgT = logged.length ? Math.round(logged.reduce((a, n) => a + (n.t?.kcal ?? 0), 0) / logged.length) : null
   const proteinHits = logged.filter((n) => n.t && n.s.protein >= n.t.protein * 0.95).length
@@ -87,9 +88,9 @@ export default function Progress({ d }: { d: AppData }) {
       <Card delay={120}>
         <div className="mb-3 flex items-baseline justify-between">
           <div className="label">Calories · last 14 days</div>
-          {avgK != null && <div className="text-xs text-mute">avg <b className="num text-base text-white">{avgK}</b> / {avgT}</div>}
+          {avgK != null && <div className="text-xs text-mute">avg to yesterday <b className="num text-base text-white">{avgK}</b> / {avgT}</div>}
         </div>
-        {logged.length ? (
+        {nut.some((n) => n.logged) ? (
           <>
             <div className="flex h-32 items-end gap-1">
               {nut.map((n) => {
@@ -104,7 +105,7 @@ export default function Progress({ d }: { d: AppData }) {
             </div>
             <div className="mt-1 flex justify-between text-[9px] text-mute"><span>{fmtDate(days14[0])}</span><span>today</span></div>
             <div className="mt-3 grid grid-cols-2 gap-3 border-t border-line pt-3">
-              <Stat label="Days logged" value={logged.length} unit="/14" />
+              <Stat label="Days logged" value={logged.length} unit="/13" />
               <Stat label="Protein hit" value={proteinHits} unit={`/${logged.length}`} color={FUEL} />
             </div>
           </>
