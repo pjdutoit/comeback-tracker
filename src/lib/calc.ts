@@ -87,13 +87,16 @@ export type Activity = { swim: boolean; gym: boolean; run: boolean }
 
 export function activityOn(d: AppData, date: string): Activity {
   return {
-    swim: d.swim.swims.some((s) => s.date === date),
+    swim: d.swim.swims.some((s) => s.date === date) || d.swim.tests.some((t) => t.date === date),
     gym: d.gym.sessions.some((s) => s.date === date),
     run: d.run.runs.some((r) => r.date === date),
   }
 }
 
 // ---------- gym ----------
+
+/** Held exercises are logged with seconds in `reps`. */
+export const isTimed = (name: string) => /plank|hold/i.test(name)
 
 export const MUSCLES = [
   'chest', 'front_delts', 'side_delts', 'rear_delts', 'biceps', 'triceps', 'forearms', 'traps',

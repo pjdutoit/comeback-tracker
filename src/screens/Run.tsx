@@ -53,7 +53,7 @@ export default function Run({ d }: { d: AppData }) {
         </div>
       </Card>
 
-      {status && (
+      {status && !/^(ok|clear|all clear)$/i.test(status.flag.trim()) && (
         <Card delay={40} className="border-lift/40 !bg-[#1c120f]">
           <div className="flex items-center gap-2">
             <Pill color="#ff5a36" solid>⚠ {status.flag}</Pill>
