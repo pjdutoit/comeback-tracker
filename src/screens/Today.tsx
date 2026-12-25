@@ -1,183 +1,180 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { AppData } from '../lib/types'
-import { activityOn, addDays, fmtDate, lastNDays, planFor, targetFor, today, totals } from '../lib/calc'
-import { Bar, Card, Empty, Pill, Ring } from '../components/ui'
+import { addDays, dayName, dayTitle, daysBetween, fmtDate, fmtInt, lastNDays, mondayOf, planFor, sessionsOn, targetFor, today, totals } from '../lib/calc'
+import { foodInsight } from '../lib/insights'
+import { useDaySwipe } from '../lib/gestures'
+import type { PhotoName } from '../lib/photos'
+import { BigNumber, Hero, Note, Quiet, Rope, Row, Section } from '../components/ui'
+import type { SheetId } from '../App'
 
-const FUEL = '#c6f432'
+const PHOTO: Record<string, PhotoName> = { swim: 'swimmer', gym: 'bar', run: 'road' }
 
-export default function Today({ d }: { d: AppData }) {
+export default function Today({ d, date, setDate, openSheet }: { d: AppData; date: string; setDate: (s: string) => void; openSheet: (s: SheetId) => void }) {
   const now = today()
-  const [date, setDate] = useState(now)
-  const isToday = date === now
-  // app left open past midnight: jump to the new day
-  useEffect(() => setDate(now), [now])
-  const day = d.food[date]
-  const t = targetFor(d.targets, date)
-  const sum = totals(day)
-  const left = t ? t.kcal - sum.kcal : 0
+  const page = useRef<HTMLDivElement>(null)
+  // back as far as the food history goes, and a week ahead to see what's coming
+  const can = (n: 1 | -1) => { const gap = daysBetween(now, addDays(date, n)); return gap <= 6 && gap >= -59 }
+  useDaySwipe(page, (n) => flushSync(() => setDate(addDays(date, n))), can)
+
+  const sessions = sessionsOn(d, date)
   const plan = planFor(d, date)
-  const act = activityOn(d, date)
+  const todo = sessions.filter((s) => !s.done)
+  const lead = (date >= now && todo[0]) || sessions[0]
+  const only = sessions.length === 1 ? sessions[0] : null
+  const sub = only?.done ? `${only.detail}.` : plan.note ? `${plan.note}.` : null
+
+  const tomorrow = sessionsOn(d, addDays(date, 1))
+  const tTarget = targetFor(d.targets, addDays(date, 1))
+  const day = d.food[date]
+
+  // Sunday shows the week so far, Monday looks back at the one that ended
+  const wd = new Date(now + 'T12:00:00Z').getUTCDay()
+  const recapWeek = date !== now ? null : wd === 0 ? mondayOf(now) : wd === 1 ? addDays(now, -7) : null
 
   return (
-    <div className="space-y-3 px-4">
-      {/* date switcher */}
-      <div className="flex items-center justify-between px-1">
-        <button onClick={() => setDate(addDays(date, -1))} className="grid size-9 place-items-center rounded-full bg-panel-2 text-soft" aria-label="Previous day">‹</button>
-        <div className="text-center">
-          <div className="num text-xl font-bold uppercase tracking-wide">{isToday ? 'Today' : fmtDate(date, { weekday: 'long' })}</div>
-          <div className="text-xs text-mute">{fmtDate(date, { weekday: 'short', day: 'numeric', month: 'long' })}</div>
+    <div className="overflow-x-clip">
+      <div ref={page}>
+        <Hero
+          photo={lead ? PHOTO[lead.kind] : 'pool'} title={dayTitle(sessions, date, now)}
+          eyebrow={
+            <div className="flex items-center justify-between">
+              <span>{date === now ? fmtDate(date, { weekday: 'long', day: 'numeric', month: 'long' }) : dayName(date, now)}</span>
+              <span className="-mr-3 flex">
+                <Step to={-1} on={can(-1)} go={() => setDate(addDays(date, -1))} />
+                <Step to={1} on={can(1)} go={() => setDate(addDays(date, 1))} />
+              </span>
+            </div>
+          }
+        >{sub}</Hero>
+
+        <div className="px-6 pt-1">
+          {recapWeek && (
+            <button onClick={() => openSheet(`recap:${recapWeek}`)} className="mb-6 flex min-h-14 w-full items-center justify-between rounded-2xl bg-white px-5 text-left font-bold text-deep active:opacity-80">
+              {wd === 0 ? 'Your week so far' : "Last week's recap"}<span className="font-medium">Open</span>
+            </button>
+          )}
+
+          <Food d={d} date={date} now={now} />
+
+          {(sessions.length > 1 || (only && !only.done)) && (
+            <Section title={date < now ? 'Training' : 'Sessions'}>
+              {sessions.map((s) => <Row key={s.kind} title={s.name} sub={s.detail === s.name ? null : s.detail} right={s.done ? <Tick /> : date < now ? <span className="text-sm text-tile">Not logged</span> : null} />)}
+            </Section>
+          )}
+
+          {date <= now && (
+            <Section title={date === now ? 'Eaten today' : 'Eaten'}>
+              {day?.meals.length ? day.meals.map((m, i) => (
+                <Row key={i} title={m.name} sub={[m.time, m.items].filter(Boolean).join(', ')}
+                  right={<><span className="num block text-[22px]">{fmtInt(m.kcal)}</span><span className="text-sm text-tile">{Math.round(m.protein)} g protein</span></>}>
+                  {Math.round(m.carbs)} g carbs and {Math.round(m.fat)} g fat.{m.estimate && ' Numbers are estimated.'}
+                </Row>
+              )) : <Quiet>{date === now ? 'Nothing logged yet. Tell your Gym project what you ate.' : day?.note ?? 'No meals logged this day.'}</Quiet>}
+            </Section>
+          )}
+
+          {date === now && <Note of={foodInsight(d, now)} />}
+
+          {date === now && (
+            <Section title="Tomorrow">
+              <Row title={dayTitle(tomorrow, addDays(now, 1), now)}
+                sub={[planFor(d, addDays(now, 1)).note, tTarget && `${fmtInt(tTarget.kcal)} kcal`].filter(Boolean).join(', ')}
+                right={<button onClick={() => setDate(addDays(now, 1))} className="min-h-11 px-1 font-semibold text-yellow">See plan</button>} />
+            </Section>
+          )}
+
+          <Week d={d} now={now} date={date} pick={setDate} />
         </div>
-        <button onClick={() => setDate(addDays(date, 1))} disabled={isToday} className="grid size-9 place-items-center rounded-full bg-panel-2 text-soft disabled:opacity-25" aria-label="Next day">›</button>
       </div>
-
-      {/* calorie ring */}
-      <Card className="glow-fuel flex flex-col items-center pt-5 pb-5">
-        <div className="mb-3 flex gap-2">
-          {t && <Pill color={t.hard ? '#ff5a36' : FUEL} solid={t.hard}>{t.hard ? '● Hard day' : 'Other day'}</Pill>}
-          {t?.note && <Pill color="#a78bfa">{t.note}</Pill>}
-        </div>
-        <Ring value={sum.kcal} max={t?.kcal ?? 0} color={FUEL} size={230} stroke={20}>
-          <div className="num text-[64px] leading-none font-extrabold" style={{ color: left < 0 ? '#ff4d4d' : '#fff' }}>
-            {t ? Math.abs(left).toLocaleString('en-ZA') : '—'}
-          </div>
-          <div className="label mt-1">{left < 0 ? 'kcal over' : 'kcal left'}</div>
-          <div className="mt-2 text-xs text-mute">
-            <span className="text-soft">{sum.kcal.toLocaleString('en-ZA')}</span> / {t?.kcal.toLocaleString('en-ZA') ?? '?'} eaten
-          </div>
-        </Ring>
-
-        {t && (
-          <div className="mt-5 grid w-full grid-cols-3 gap-3 px-1">
-            <Macro label="Protein" v={sum.protein} max={t.protein} color={FUEL} hero />
-            <Macro label="Carbs" v={sum.carbs} max={t.carbs} color="#7dd3fc" />
-            <Macro label="Fat" v={sum.fat} max={t.fat} color="#fbbf24" />
-          </div>
-        )}
-        {!t && <div className="mt-3 text-xs text-mute">No target set for this date. The Gym project sets it in targets.json.</div>}
-      </Card>
-
-      {/* plan for the day */}
-      <Card delay={60}>
-        <div className="label mb-3">The plan</div>
-        <div className="grid grid-cols-3 gap-2">
-          <PlanTile icon="🏊" label="Swim" text={plan.swim} done={act.swim} color="#22d3ee" />
-          <PlanTile icon="🏋️" label="Gym" text={plan.gym} done={act.gym} color="#ff5a36" />
-          <PlanTile icon="🏃" label="Run" text={plan.run} done={act.run} color="#ffb020" />
-        </div>
-        {plan.note && <div className="mt-2 text-xs text-mute">{plan.note}</div>}
-      </Card>
-
-      {/* meals */}
-      <Card delay={140}>
-        <div className="mb-3 flex items-center justify-between">
-          <div className="label">Meals</div>
-          <div className="text-xs text-mute">{day?.meals.length ?? 0} logged</div>
-        </div>
-        {day?.meals.length ? (
-          <ul className="space-y-2">
-            {day.meals.map((m, i) => (
-              <li key={i} className="rounded-2xl bg-panel-2 p-3">
-                <div className="flex items-baseline justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="font-semibold">
-                      {m.name}
-                      {m.time && <span className="ml-2 text-xs font-normal text-mute">{m.time}</span>}
-                    </div>
-                    {m.items && <div className="mt-0.5 text-xs leading-snug text-mute">{m.items}</div>}
-                  </div>
-                  <div className="num shrink-0 text-2xl font-bold">
-                    {m.estimate && <span className="mr-0.5 text-sm text-mute">~</span>}
-                    {m.kcal}
-                  </div>
-                </div>
-                <div className="mt-2 flex gap-3 text-[11px] font-semibold">
-                  <span style={{ color: FUEL }}>P {m.protein}g</span>
-                  <span className="text-sky-300">C {m.carbs}g</span>
-                  <span className="text-amber-300">F {m.fat}g</span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <Empty>
-            {isToday ? <>Nothing logged yet. Tell your Gym project what you ate.</> : day?.note ?? 'Nothing logged this day.'}
-          </Empty>
-        )}
-      </Card>
-
-      <WeekStrip d={d} end={now} selected={date} onPick={setDate} />
     </div>
   )
 }
 
-function Macro({ label, v, max, color, hero }: { label: string; v: number; max: number; color: string; hero?: boolean }) {
+function Food({ d, date, now }: { d: AppData; date: string; now: string }) {
+  const t = targetFor(d.targets, date)
+  const s = totals(d.food[date])
+  if (!t) return <Quiet>No food target for this day yet. The Gym project sets it.</Quiet>
+
+  if (date > now)
+    return (
+      <div>
+        <BigNumber value={fmtInt(t.kcal)} size={54}>kcal to eat</BigNumber>
+        <Quiet>{t.protein} g protein, {t.carbs} g carbs, {t.fat} g fat.{t.note && ` ${t.note}.`}</Quiet>
+      </div>
+    )
+
+  const left = t.kcal - s.kcal
+  const live = date === now
+  const head = live ? (left >= 0 ? [left, 'kcal left'] : [-left, 'kcal over']) : [s.kcal, 'kcal eaten']
+  const foot = live
+    ? `${fmtInt(s.kcal)} of ${fmtInt(t.kcal)} eaten.`
+    : !s.kcal ? `The target was ${fmtInt(t.kcal)}.` : `${fmtInt(Math.abs(left))} ${left >= 0 ? 'under' : 'over'} the ${fmtInt(t.kcal)} target.`
   return (
     <div>
-      <div className="mb-1.5 flex items-baseline justify-between">
-        <span className={`text-[11px] font-bold uppercase tracking-wider ${hero ? '' : 'text-mute'}`} style={hero ? { color } : undefined}>{label}</span>
-      </div>
-      <Bar value={v} max={max} color={color} height={hero ? 9 : 7} />
-      <div className="mt-1.5 text-xs">
-        <span className="num text-lg font-bold">{Math.round(v)}</span>
-        <span className="text-mute"> / {max}g</span>
+      <BigNumber value={fmtInt(head[0] as number)} size={54}>{head[1]}</BigNumber>
+      <Rope value={s.kcal} max={t.kcal} label={`${Math.round((s.kcal / t.kcal) * 100)}% of the calorie target`} />
+      <p className="mt-2 text-[15px] text-tile">{foot} {t.note ? `${t.note} target.` : t.hard ? 'Hard day.' : 'Lighter day.'}</p>
+      <div className="mt-5 grid grid-cols-3 gap-4">
+        <Macro name="Protein" v={s.protein} max={t.protein} live={live} />
+        <Macro name="Carbs" v={s.carbs} max={t.carbs} live={live} />
+        <Macro name="Fat" v={s.fat} max={t.fat} live={live} />
       </div>
     </div>
   )
 }
 
-function PlanTile({ icon, label, text, done, color }: { icon: string; label: string; text: string | null; done: boolean; color: string }) {
-  const rest = !text
+function Macro({ name, v, max, live }: { name: string; v: number; max: number; live: boolean }) {
+  const left = Math.round(max - v)
   return (
-    <div
-      className="relative rounded-2xl p-3"
-      style={{ background: done ? `${color}1f` : '#181b22', boxShadow: done ? `inset 0 0 0 1px ${color}66` : undefined, opacity: rest && !done ? 0.5 : 1 }}
-    >
-      {done && <span className="absolute top-2 right-2 grid size-5 place-items-center rounded-full text-[11px] font-black text-ink" style={{ background: color }}>✓</span>}
-      <div className="text-xl">{icon}</div>
-      <div className="mt-1 text-[11px] font-bold uppercase tracking-wider" style={{ color }}>{label}</div>
-      <div className="mt-0.5 text-xs leading-snug text-soft">{text ?? (done ? 'Extra' : 'Rest')}</div>
+    <div>
+      <div className="text-xl leading-tight font-bold tabular-nums">{live ? Math.abs(left) : Math.round(v)} g</div>
+      <div className="mb-1.5 text-sm text-tile">{name} {live ? (left >= 0 ? 'left' : 'over') : `of ${max}`}</div>
+      <Rope thin n={10} value={v} max={max} label={`${name}: ${Math.round(v)} of ${max} g`} />
     </div>
   )
 }
 
-function WeekStrip({ d, end, selected, onPick }: { d: AppData; end: string; selected: string; onPick: (s: string) => void }) {
-  const days = lastNDays(end, 7)
+/** Tap a day to open it. Column = calories against that day's target. */
+function Week({ d, now, date, pick }: { d: AppData; now: string; date: string; pick: (s: string) => void }) {
   return (
-    <Card delay={180}>
-      <div className="label mb-3">Last 7 days</div>
-      <div className="grid grid-cols-7 gap-1.5">
-        {days.map((date) => {
-          const t = targetFor(d.targets, date)
-          const k = totals(d.food[date]).kcal
-          const logged = (d.food[date]?.meals.length ?? 0) > 0
-          const p = t && logged ? k / t.kcal : 0
-          const status = !logged ? 'none' : p > 1.08 ? 'over' : p < 0.85 ? (date === end ? 'open' : 'under') : 'hit' // today is still open
-          const col = { none: '#232733', open: '#7b8294', over: '#ff4d4d', under: '#fbbf24', hit: '#c6f432' }[status]
-          const a = activityOn(d, date)
+    <Section title="Last 7 days" aside="Calories against target">
+      <div className="grid grid-cols-7 gap-1">
+        {lastNDays(now, 7).map((x) => {
+          const t = targetFor(d.targets, x)
+          const k = totals(d.food[x]).kcal
+          const p = t ? k / t.kcal : 0
+          const word = !k ? 'not logged' : x === now ? 'so far' : p > 1.08 ? 'over' : p < 0.85 ? 'under' : 'on target'
           return (
-            <button key={date} onClick={() => onPick(date)} className={`flex flex-col items-center gap-1.5 rounded-xl py-2 ${selected === date ? 'bg-panel-2' : ''}`}>
-              <span className="text-[10px] font-bold text-mute uppercase">{fmtDate(date, { weekday: 'narrow' })}</span>
-              <div className="relative h-12 w-2.5 overflow-hidden rounded-full bg-[#1d2029]">
-                <div className="absolute bottom-0 w-full rounded-full" style={{ height: `${Math.min(1, p) * 100}%`, background: col }} />
-              </div>
-              <div className="flex gap-0.5">
-                <Dot on={a.swim} c="#22d3ee" />
-                <Dot on={a.gym} c="#ff5a36" />
-                <Dot on={a.run} c="#ffb020" />
-              </div>
+            <button key={x} onClick={() => { pick(x); window.scrollTo({ top: 0, behavior: 'smooth' }) }} aria-current={x === date}
+              aria-label={`${fmtDate(x, { weekday: 'long', day: 'numeric', month: 'long' })}, ${word}`} className="flex flex-col items-center pt-1">
+              <span className="relative block h-16 w-full overflow-hidden rounded-lg bg-float">
+                <span className={`absolute inset-x-0 bottom-0 ${p > 1.08 ? 'bg-red' : 'bg-white'}`} style={{ height: `${Math.min(1, p) * 100}%` }} />
+              </span>
+              <span className={`mt-1.5 text-[13px] ${x === date ? 'font-bold text-yellow' : 'text-tile'}`}>{fmtDate(x, { weekday: 'short' })}</span>
+              <span className="text-[13px] leading-tight text-tile">{word === 'over' ? 'Over' : word === 'under' ? 'Under' : '\u00a0'}</span>
             </button>
           )
         })}
       </div>
-      <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-mute">
-        <Legend c="#c6f432" t="On target" /><Legend c="#fbbf24" t="Under" /><Legend c="#ff4d4d" t="Over" />
-        <span className="ml-auto">dots: swim · gym · run</span>
-      </div>
-    </Card>
+    </Section>
   )
 }
 
-const Dot = ({ on, c }: { on: boolean; c: string }) => <span className="size-1.5 rounded-full" style={{ background: on ? c : '#232733' }} />
-const Legend = ({ c, t }: { c: string; t: string }) => (
-  <span className="flex items-center gap-1"><span className="size-2 rounded-full" style={{ background: c }} />{t}</span>
+const Step = ({ to, on, go }: { to: 1 | -1; on: boolean; go: () => void }) => (
+  <button onClick={go} disabled={!on} aria-label={to < 0 ? 'Previous day' : 'Next day'} className="grid size-11 place-items-center disabled:opacity-30">
+    <svg viewBox="0 0 20 20" className="size-5" aria-hidden><path d={to < 0 ? 'M12.500 4l-6 6 6 6' : 'M7.500 4l6 6-6 6'} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+  </button>
 )
+
+export const Tick = () => (
+  <svg viewBox="0 0 24 24" className="size-7" role="img" aria-label="Done"><circle cx="12" cy="12" r="11" fill="#f4f8f6" /><path d="M7 12.500l3.500 3.500L17 9" fill="none" stroke="#06222e" strokeWidth="2.600" strokeLinecap="round" strokeLinejoin="round" /></svg>
+)
+
+/** Keeps the Today screen on "today" when the app is reopened after midnight. */
+export function useDay() {
+  const now = today()
+  const [date, setDate] = useState(now)
+  useEffect(() => setDate(now), [now])
+  return [date, setDate] as const
+}

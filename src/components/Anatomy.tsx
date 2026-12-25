@@ -39,22 +39,20 @@ const NEUTRAL_HALF = [
   'M74,180 C80,186 90,190 98,190 L98,184 C90,184 82,182 74,180 Z', // hip line
 ]
 
-function Figure({ shapes, x, label, heat, color, selected, onPick }: {
-  shapes: Shape[]; x: number; label: string; heat: Record<string, number>; color: string; selected: string | null; onPick: (m: string) => void
+function Figure({ shapes, x, label, heat, selected, onPick }: {
+  shapes: Shape[]; x: number; label: string; heat: Record<string, number>; selected: string | null; onPick: (m: string) => void
 }) {
   const half = (flip: boolean) => (
     <g transform={flip ? 'translate(200,0) scale(-1,1)' : undefined}>
-      {NEUTRAL_HALF.map((d, i) => <path key={i} d={d} fill="#1a1d25" />)}
+      {NEUTRAL_HALF.map((d, i) => <path key={i} d={d} fill="#0c3444" />)}
       {shapes.map((s) => {
         const h = heat[s.m] ?? 0
         const isSel = selected === s.m
         return (
           <path
             key={s.m} d={s.d} className="muscle"
-            fill={h > 0 ? color : '#1f232d'}
-            fillOpacity={h > 0 ? 0.22 + 0.78 * h : 1}
-            stroke={isSel ? '#ffffff' : '#08090c'} strokeWidth={isSel ? 1.6 : 1}
-            filter={h > 0.6 ? 'url(#glow)' : undefined}
+            style={{ fill: h > 0 ? `color-mix(in oklab, #f4f8f6 ${Math.round(18 + 82 * h)}%, #164a5e)` : '#103b4c' }}
+            stroke={isSel ? '#ffc93c' : '#06222e'} strokeWidth={isSel ? 2.4 : 1}
             onClick={() => onPick(s.m)}
           />
         )
@@ -63,28 +61,22 @@ function Figure({ shapes, x, label, heat, color, selected, onPick }: {
   )
   return (
     <g transform={`translate(${x},0)`}>
-      <ellipse cx="100" cy="30" rx="15" ry="19" fill="#1a1d25" />
-      <rect x="92" y="47" width="16" height="12" rx="5" fill="#1a1d25" />
+      <ellipse cx="100" cy="30" rx="15" ry="19" fill="#0c3444" />
+      <rect x="92" y="47" width="16" height="12" rx="5" fill="#0c3444" />
       {half(false)}
       {half(true)}
-      <text x="100" y="384" textAnchor="middle" fontSize="10" letterSpacing="2.5" fill="#5d6475" fontWeight="700">{label}</text>
+      <text x="100" y="384" textAnchor="middle" fontSize="13" fill="#a9cbd3">{label}</text>
     </g>
   )
 }
 
-export default function Anatomy({ heat, color, selected, onPick }: {
-  heat: Record<string, number>; color: string; selected: string | null; onPick: (m: string) => void
+export default function Anatomy({ heat, selected, onPick }: {
+  heat: Record<string, number>; selected: string | null; onPick: (m: string) => void
 }) {
   return (
     <svg viewBox="34 6 332 386" className="w-full" style={{ maxHeight: 460 }}>
-      <defs>
-        <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur stdDeviation="2.4" result="b" />
-          <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
-        </filter>
-      </defs>
-      <Figure shapes={FRONT} x={0} label="FRONT" heat={heat} color={color} selected={selected} onPick={onPick} />
-      <Figure shapes={BACK} x={200} label="BACK" heat={heat} color={color} selected={selected} onPick={onPick} />
+      <Figure shapes={FRONT} x={0} label="Front" heat={heat} selected={selected} onPick={onPick} />
+      <Figure shapes={BACK} x={200} label="Back" heat={heat} selected={selected} onPick={onPick} />
     </svg>
   )
 }
