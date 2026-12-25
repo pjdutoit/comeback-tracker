@@ -1,10 +1,15 @@
+import { useState } from 'react'
 import type { AppData } from '../lib/types'
 import { addDays, daysBetween, fmtDate, fmtTime, round, today } from '../lib/calc'
 import { runInsight } from '../lib/insights'
-import { BigNumber, Columns, Hero, Note, Plot, Quiet, Rope, Row, Section } from '../components/ui'
+import { BigNumber, Columns, Hero, Note, Plot, Quiet, Rope, Section, Segmented } from '../components/ui'
+import type { SheetId } from '../App'
+import { Actions } from './Log'
+import { RunList, RunProgress } from './RunProgress'
 
-export default function Run({ d }: { d: AppData }) {
+export default function Run({ d, openSheet }: { d: AppData; openSheet: (s: SheetId) => void }) {
   const now = today()
+  const [view, setView] = useState<'plan' | 'progress' | 'runs'>('plan')
   const { goal, milestones, weeks, status, easyPace } = d.run
   const runs = [...d.run.runs].sort((a, b) => a.date.localeCompare(b.date))
   const longest = runs.length ? Math.max(...runs.map((r) => r.km)) : 0
@@ -30,6 +35,13 @@ export default function Run({ d }: { d: AppData }) {
       </Hero>
 
       <div className="px-6 pt-1">
+        <div className="mb-4"><Actions d={d} kind="run" openSheet={openSheet} /></div>
+        <Segmented label="Run views" value={view} onChange={setView} options={[{ id: 'plan', label: 'Plan' }, { id: 'progress', label: 'Progress' }, { id: 'runs', label: 'Runs' }]} />
+      </div>
+
+      {view === 'progress' && <div className="px-6 pt-6"><RunProgress runs={runs} now={now} openSheet={openSheet} /></div>}
+      {view === 'runs' && <div className="px-6 pt-4"><RunList runs={runs} /></div>}
+      {view === 'plan' && <div className="px-6 pt-6">
         <Rope n={20} value={longest} max={goal.km} label={`Longest run ${longest} of ${goal.km} km`} />
         <div className="relative mt-2 h-5 text-sm text-tile" aria-hidden>
           {pct(longest) > 12 && <span className="absolute left-0">0</span>}
@@ -72,16 +84,7 @@ export default function Run({ d }: { d: AppData }) {
               return <><b className="text-white">Week {w.wk}:</b> {w.start > now ? `${w.total} km planned` : w.total ? `${kmIn(w.start)} of ${w.total} km` : `${kmIn(w.start)} km`}, long run {w.long} km.</>
             }} />
         </Section>
-
-        <Section title="Recent runs">
-          {runs.length ? [...runs].reverse().slice(0, 10).map((r) => (
-            <Row key={r.date + r.km} title={<>{fmtDate(r.date, { weekday: 'long', day: 'numeric', month: 'short' })}{r.long && ', long run'}</>}
-              sub={`${fmtTime(r.timeSec / r.km)} per km`} right={<span className="num text-xl">{r.km} km</span>}>
-              {r.feel ? <>{r.feel}. {fmtTime(r.timeSec)} in total.</> : undefined}
-            </Row>
-          )) : <Quiet>No runs logged yet.</Quiet>}
-        </Section>
-      </div>
+      </div>}
     </>
   )
 }

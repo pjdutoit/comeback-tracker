@@ -1,3 +1,5 @@
+import type { StravaRun } from './strava'
+
 // Shapes of the JSON files in the comeback repo's data/ folder (see data/README.md there).
 
 export type Meal = {
@@ -44,7 +46,8 @@ export type Body = {
 
 export type GymSet = { kg: number | null; reps: number; repsMax?: number; x?: number }
 export type GymExercise = { name: string; sets: GymSet[]; note?: string }
-export type GymSession = { date: string; name: string; note?: string; exercises: GymExercise[] }
+/** `effort` is 1 (effortless) to 10 (max). `id` is set on entries logged in the app. */
+export type GymSession = { date: string; name: string; note?: string; effort?: number; id?: string; exercises: GymExercise[] }
 export type NextTarget = { exercise: string; last: string; next: string }
 
 export type Gym = {
@@ -71,7 +74,14 @@ export type Swim = {
   events: SwimEvent[]
   tests: { date: string; event: string; sec: number; dive?: boolean; note?: string }[]
   css: { date: string; secPer100: number; estimate?: boolean }[]
-  swims: { date: string; km: number; session: string; note?: string; estimate?: boolean }[]
+  swims: { date: string; km: number; session: string; note?: string; estimate?: boolean; effort?: number; id?: string }[]
+}
+
+export type RunLog = {
+  date: string; km: number; timeSec: number; feel?: string; long?: boolean; estimate?: boolean; effort?: number; id?: string
+  /** added on the phone, never saved */
+  strava?: StravaRun
+  unsaved?: boolean
 }
 
 export type Run = {
@@ -80,7 +90,7 @@ export type Run = {
   easyPace: [number, number]
   weeks: { wk: number; start: string; long: number; total?: number }[]
   status: { flag: string; since: string; note?: string } | null
-  runs: { date: string; km: number; timeSec: number; feel?: string; long?: boolean; estimate?: boolean }[]
+  runs: RunLog[]
 }
 
 export type AppData = {
@@ -91,5 +101,7 @@ export type AppData = {
   swim: Swim
   run: Run
   food: Record<string, FoodDay>
+  /** swimming/plan.md as text */
+  swimPlan?: string
   syncedAt: string
 }

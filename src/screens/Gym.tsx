@@ -5,11 +5,14 @@ import {
 } from '../lib/calc'
 import { gymInsight } from '../lib/insights'
 import Anatomy from '../components/Anatomy'
+import { EffortTag } from '../components/Effort'
 import { Hero, Note, Quiet, Rope, Row, Section, Segmented, Spark } from '../components/ui'
+import { Actions } from './Log'
+import type { SheetId } from '../App'
 
 type View = 'next' | 'muscles' | 'lifts' | 'log'
 
-export default function Gym({ d }: { d: AppData }) {
+export default function Gym({ d, openSheet }: { d: AppData; openSheet: (s: SheetId) => void }) {
   const now = today()
   const [view, setView] = useState<View>('next')
   const next = nextSession(d, now)
@@ -19,6 +22,7 @@ export default function Gym({ d }: { d: AppData }) {
         {next && [next.targets.length ? `${next.targets.length} exercises.` : '', next.aside ? `${next.aside.charAt(0).toUpperCase()}${next.aside.slice(1)}.` : ''].join(' ').trim()}
       </Hero>
       <div className="px-6 pt-1">
+        <div className="mb-4"><Actions d={d} kind="gym" openSheet={openSheet} /></div>
         <Segmented label="Gym views" value={view} onChange={setView}
           options={[{ id: 'next', label: 'Next' }, { id: 'muscles', label: 'Muscles' }, { id: 'lifts', label: 'Lifts' }, { id: 'log', label: 'Log' }]} />
         <div className="mt-5">
@@ -85,7 +89,7 @@ function Muscles({ d, now }: { d: AppData; now: string }) {
       </div>
       <Section title="Sets a week" aside="One float is one set">
         {ranked.filter((r) => r.v > 0).map((r) => (
-          <button key={r.m} onClick={() => { setMuscle(r.m); window.scrollTo({ top: 180, behavior: 'smooth' }) }} className="flex min-h-11 w-full items-center gap-3 text-left">
+          <button key={r.m} onClick={() => { setMuscle(r.m); window.scrollTo({ top: 240, behavior: 'smooth' }) }} className="flex min-h-11 w-full items-center gap-3 text-left">
             <span className="w-24 shrink-0 text-[15px]">{MUSCLE_LABEL[r.m]}</span>
             <span className="flex-1"><Rope n={10} end={0} value={r.v} max={10} label={`${r.v} sets`} /></span>
             <span className="w-9 shrink-0 text-right font-bold tabular-nums">{r.v}</span>
@@ -137,6 +141,7 @@ function Log({ d }: { d: AppData }) {
       {list.map((s) => (
         <Row key={s.date + s.name} title={s.name} sub={fmtDate(s.date, { weekday: 'long', day: 'numeric', month: 'long' })}
           right={<span className="text-[15px] text-foam">{s.exercises.reduce((n, e) => n + setCount(e), 0)} sets</span>}>
+          {s.effort && <p className="mb-2"><EffortTag v={s.effort} /></p>}
           {s.note && <p className="mb-2 text-tile">{s.note}</p>}
           {s.exercises.map((e) => (
             <div key={e.name} className="flex justify-between gap-4 py-1">

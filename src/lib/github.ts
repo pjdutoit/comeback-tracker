@@ -25,6 +25,7 @@ export function saveConfig(c: Config) {
 export function clearAll() {
   localStorage.removeItem(CFG_KEY)
   localStorage.removeItem(CACHE_KEY)
+  localStorage.removeItem('comeback.outbox')
 }
 
 export function getCached(): AppData | null {
@@ -34,6 +35,8 @@ export function getCached(): AppData | null {
     return null
   }
 }
+
+export const saveCache = (d: AppData) => localStorage.setItem(CACHE_KEY, JSON.stringify(d))
 
 async function gh(cfg: Config, path: string, raw = true) {
   const res = await fetch(`https://api.github.com/repos/${cfg.repo}/contents/${path}`, {
@@ -60,7 +63,7 @@ async function ghJson<T>(cfg: Config, path: string): Promise<T> {
 }
 
 export async function sync(cfg: Config): Promise<AppData> {
-  const [targets, schedule, body, gym, swim, run, foodList] = await Promise.all([
+  const [targets, schedule, body, gym, swim, run, foodList, swimPlan] = await Promise.all([
     ghJson<AppData['targets']>(cfg, 'data/targets.json'),
     ghJson<AppData['schedule']>(cfg, 'data/schedule.json'),
     ghJson<AppData['body']>(cfg, 'data/body.json'),
@@ -68,6 +71,8 @@ export async function sync(cfg: Config): Promise<AppData> {
     ghJson<AppData['swim']>(cfg, 'data/swim.json'),
     ghJson<AppData['run']>(cfg, 'data/run.json'),
     gh(cfg, 'data/food', false).catch(() => []) as Promise<{ name: string }[]>,
+    // the swim sessions; the app still works without them
+    gh(cfg, 'swimming/plan.md').catch(() => undefined) as Promise<string | undefined>,
   ])
 
   const names = foodList
@@ -84,7 +89,7 @@ export async function sync(cfg: Config): Promise<AppData> {
     if (d) food[d.date || names[i].slice(0, 10)] = { ...d, meals: d.meals || [] }
   })
 
-  const data: AppData = { targets, schedule, body, gym, swim, run, food, syncedAt: new Date().toISOString() }
-  localStorage.setItem(CACHE_KEY, JSON.stringify(data))
+  const data: AppData = { targets, schedule, body, gym, swim, run, food, swimPlan, syncedAt: new Date().toISOString() }
+  saveCache(data)
   return data
 }
